@@ -13,6 +13,8 @@ import juloo.keyboard2.dict.Dictionaries;
 import juloo.keyboard2.prefs.CustomExtraKeysPreference;
 import juloo.keyboard2.prefs.ExtraKeysPreference;
 import juloo.keyboard2.prefs.LayoutsPreference;
+import android.graphics.Typeface;
+
 
 public final class Config
 {
@@ -101,6 +103,33 @@ public final class Config
   int current_layout_wide;
   /** Whether to automatically split the layout. */
   public boolean split_layout;
+  // --- Bridge fields & new visual/touch options from Termux Launcher ---
+  public float marginTopPx;
+  public float keyPaddingPx;
+  public float labelSizeRatio;
+  public float sublabelSizeRatio;
+  public float horizontalKeyMarginRatio;
+  public float verticalKeyMarginRatio;
+  public float bottomMarginPx;
+  public float horizontalMarginPx;
+  public boolean bordersEnabled;
+  public float borderRadiusPx;
+  public float borderWidthPx;
+  public int activatedKeyOpacity;
+  public float swipeDistancePx;
+  public float sliderStepPx;
+  public int circleSensitivity;
+  public long longPressTimeoutMs;
+  public long repeatIntervalMs;
+  public boolean keyRepeatEnabled;
+  public boolean doubleTapShiftLock;
+
+  // New features from Termux Launcher
+  public boolean swipeTrailEnabled = true;
+  public float swipeTrailWidthPx;
+  public boolean keySoundEnabled = false;
+  public Typeface labelFont = null;
+  public Typeface symbolFont = null;
 
   private Config(SharedPreferences prefs, Resources res,
       Boolean foldableUnfolded, Dictionaries dicts)
@@ -206,6 +235,31 @@ public final class Config
     float screen_width_dp = dm.widthPixels / dm.density;
     wide_screen = screen_width_dp >= WIDE_DEVICE_THRESHOLD;
     split_layout = get_split_layout();
+    // Sync bridge fields with Unexpected Keyboard's existing settings
+    marginTopPx = marginTop;
+    keyPaddingPx = keyPadding;
+    labelSizeRatio = labelTextSize;
+    sublabelSizeRatio = sublabelTextSize;
+    horizontalKeyMarginRatio = key_horizontal_margin;
+    verticalKeyMarginRatio = key_vertical_margin;
+    bottomMarginPx = margin_bottom;
+    horizontalMarginPx = horizontal_margin;
+    bordersEnabled = borderConfig;
+    borderRadiusPx = customBorderRadius * (dm.widthPixels / 10.f);
+    borderWidthPx = customBorderLineWidth;
+    activatedKeyOpacity = keyActivatedOpacity;
+    swipeDistancePx = swipe_dist_px;
+    sliderStepPx = slide_step_px;
+    circleSensitivity = circle_sensitivity;
+    longPressTimeoutMs = longPressTimeout;
+    repeatIntervalMs = longPressInterval;
+    keyRepeatEnabled = keyrepeat_enabled;
+    doubleTapShiftLock = double_tap_lock_shift;
+
+    // New visual options (can also be hooked to _prefs later if desired)
+    swipeTrailEnabled = _prefs.getBoolean("swipe_trail_enabled", true);
+    swipeTrailWidthPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 3f, dm);
+    keySoundEnabled = _prefs.getBoolean("key_sound_enabled", false);
   }
 
   public int get_current_layout()

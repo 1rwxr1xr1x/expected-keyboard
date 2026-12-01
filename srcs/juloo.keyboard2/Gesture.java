@@ -3,20 +3,26 @@ package juloo.keyboard2;
 public final class Gesture
 {
   /** The pointer direction that caused the last state change.
-      Integer from 0 to 15 (included). */
+      Integer from 0 to 15. */
   int current_dir;
 
   State state;
+  private final int circle_sensitivity;
 
   public Gesture(int starting_direction)
   {
+    this(starting_direction, 2);
+  }
+
+  public Gesture(int starting_direction, int circle_sensitivity)
+  {
     current_dir = starting_direction;
     state = State.Swiped;
+    this.circle_sensitivity = Math.max(1, circle_sensitivity);
   }
 
   enum State
   {
-    Cancelled,
     Swiped,
     Rotating_clockwise,
     Rotating_anticlockwise,
@@ -26,7 +32,7 @@ public final class Gesture
     Ended_anticlockwise
   }
 
-  enum Name
+  public enum Name
   {
     None,
     Swipe,
@@ -35,32 +41,29 @@ public final class Gesture
     Anticircle
   }
 
-  /** Angle to travel before a rotation gesture starts. A threshold too low
-      would be too easy to reach while doing back and forth gestures, as the
-      quadrants are very small. In the same unit as [current_dir] */
-  static final int ROTATION_THRESHOLD = 2;
-
-  /** Return the currently recognized gesture. Return [null] if no gesture is
-      recognized. Might change everytime [changed_direction] return [true]. */
   public Name get_gesture()
   {
     switch (state)
     {
-      case Cancelled:
-        return Name.None;
-      case Swiped:
-      case Ended_swipe:
-        return Name.Swipe;
-      case Ended_center:
-        return Name.Roundtrip;
+      case Swiped: return Name.Swipe;
       case Rotating_clockwise:
-      case Ended_clockwise:
-        return Name.Circle;
       case Rotating_anticlockwise:
-      case Ended_anticlockwise:
-          return Name.Anticircle;
+      case Ended_clockwise:
+      case Ended_anticlockwise: return Name.None;
+      case Ended_swipe: return Name.Roundtrip;
+      case Ended_center:
+        switch (current_dir)
+        {
+          case 0: return Name.Circle;
+          case 1: return Name.Anticircle;
+        }
     }
-    return Name.None; // Unreachable
+    return Name.None;
+  }
+
+  public int current_direction()
+  {
+    return current_dir;
   }
 
   public boolean is_in_progress()
@@ -71,14 +74,49 @@ public final class Gesture
       case Rotating_clockwise:
       case Rotating_anticlockwise:
         return true;
+      default:
+        return false;
     }
-    return false;
   }
 
-  public int current_direction() { return current_dir; }
+  /** The pointer moved back to the center region. */
+  public void moved_to_center()
+  {
+    switch (state)
+    {
+      case Swiped:
+        state = State.Ended_swipe;
+        break;
+      case Rotating_clockwise:
+        state = State.Ended_center;
+        current_dir = 0;
+        break;
+      case Rotating_anticlockwise:
+        state = State.Ended_center;
+        current_dir = 1;
+        break;
+    }
+  }
 
-  /** The pointer changed direction. Return [true] if the gesture changed
-      state and [get_gesture] return a different value. */
+  /** The pointer is no longer touching the screen. */
+  public void pointer_up()
+  {
+    switch (state)
+    {
+      case Swiped:
+        state = State.Ended_swipe;
+        break;
+      case Rotating_clockwise:
+        state = State.Ended_clockwise;
+        break;
+      case Rotating_anticlockwise:
+        state = State.Ended_anticlockwise;
+        break;
+    }
+  }
+
+  /** Returns [true] if the gesture changed state and [get_gesture] must be
+      reevaluated. */
   public boolean changed_direction(int direction)
   {
     int d = dir_diff(current_dir, direction);
@@ -86,56 +124,31 @@ public final class Gesture
     switch (state)
     {
       case Swiped:
-        if (Math.abs(d) < Config.globalConfig().circle_sensitivity)
+        if (Math.abs(d) < circle_sensitivity)
           return false;
-        // Start a rotation
         state = (clockwise) ?
           State.Rotating_clockwise : State.Rotating_anticlockwise;
         current_dir = direction;
         return true;
-      // Check that rotation is not reversing
       case Rotating_clockwise:
       case Rotating_anticlockwise:
-        current_dir = direction;
-        if ((state == State.Rotating_clockwise) == clockwise)
+        if (d == 0)
           return false;
-        state = State.Cancelled;
+        if ((state == State.Rotating_clockwise) == clockwise)
+        {
+          current_dir = direction;
+          return false;
+        }
+        state = State.Ended_clockwise;
         return true;
     }
     return false;
   }
 
-  /** Return [true] if [get_gesture] will return a different value. */
-  public boolean moved_to_center()
-  {
-    switch (state)
-    {
-      case Swiped: state = State.Ended_center; return true;
-      case Rotating_clockwise: state = State.Ended_clockwise; return false;
-      case Rotating_anticlockwise: state = State.Ended_anticlockwise; return false;
-    }
-    return false;
-  }
-
-  /** Will not change the gesture state. */
-  public void pointer_up()
-  {
-    switch (state)
-    {
-      case Swiped: state = State.Ended_swipe; break;
-      case Rotating_clockwise: state = State.Ended_clockwise; break;
-      case Rotating_anticlockwise: state = State.Ended_anticlockwise; break;
-    }
-  }
-
+  /** Signed difference between two directions, between -7 and 8. */
   static int dir_diff(int d1, int d2)
   {
     final int n = 16;
-    // Shortest-path in modulo arithmetic
-    if (d1 == d2)
-      return 0;
-    int left = (d1 - d2 + n) % n;
-    int right = (d2 - d1 + n) % n;
-    return (left < right) ? -left : right;
+    return (d2 - d1 + n + n / 2) % n - n / 2;
   }
 }
