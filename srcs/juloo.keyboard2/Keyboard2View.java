@@ -2,6 +2,7 @@ package juloo.keyboard2;
 
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -76,6 +77,10 @@ public class Keyboard2View extends View
   private static final long RELEASE_FADE_MS = 150L;
 
   private final RectF _tmpRect = new RectF();
+  private final Rect _tmpSrcRect = new Rect();
+  private final Rect _tmpDstRect = new Rect();
+  private Bitmap _keyboardBitmap;
+  private boolean _keyboardBitmapDirty = true;
 
   enum Vertical
   {
@@ -148,6 +153,7 @@ public class Keyboard2View extends View
   public void setKeyboard(KeyboardData kw)
   {
     _keyboard = kw;
+    _keyboardBitmapDirty = true;
     _shift_key = _keyboard.findKeyWithValue(KeyValue.SHIFT);
     _compose_key = _keyboard.findKeyWithValue(KeyValue.COMPOSE);
     KeyModifier.set_modmap(_keyboard.modmap);
@@ -157,6 +163,7 @@ public class Keyboard2View extends View
   public void reset()
   {
     _mods = Pointers.Modifiers.EMPTY;
+    _keyboardBitmapDirty = true;
     _pointers.clear();
     _trails.clear();
     _touchFx.clear();
@@ -269,6 +276,7 @@ public class Keyboard2View extends View
   public void onPointerFlagsChanged(boolean shouldVibrate)
   {
     updateFlags();
+    _keyboardBitmapDirty = true;
     invalidate();
     if (shouldVibrate)
       vibrate();
@@ -420,6 +428,7 @@ public class Keyboard2View extends View
     _marginBottom = _config.margin_bottom + _insets_bottom;
     _keyWidth = (width - _marginLeft - _marginRight) / _keyboard.keysWidth;
     _tc = new Theme.Computed(_theme, _config, _keyWidth, _keyboard);
+    _keyboardBitmapDirty = true;
     float labelBaseSize = Math.min(
         _tc.row_height - _tc.vertical_margin,
         (width / 10 - _tc.horizontal_margin) * 3 / 2
@@ -430,6 +439,13 @@ public class Keyboard2View extends View
       (int)(_tc.row_height * _keyboard.keysHeight
           + _config.marginTop + _marginBottom);
     setMeasuredDimension(width, height);
+  }
+
+  @Override
+  protected void onSizeChanged(int w, int h, int oldw, int oldh)
+  {
+    _keyboardBitmapDirty = true;
+    super.onSizeChanged(w, h, oldw, oldh);
   }
 
   Rect _cached_exclusion_rect = new Rect();
@@ -463,6 +479,7 @@ public class Keyboard2View extends View
     _insets_left = insets.left;
     _insets_right = insets.right;
     _insets_bottom = insets.bottom;
+    _keyboardBitmapDirty = true;
     return WindowInsets.CONSUMED;
   }
 
@@ -543,16 +560,17 @@ public class Keyboard2View extends View
     if (_tc == null || _keyboard == null)
       return;
 
-    if (_tc.keyboard_background_paint != null)
+    ensureKeyboardBitmap();
+    if (_keyboardBitmap != null)
     {
-      canvas.drawRect(0, 0, getWidth(), getHeight(), _tc.keyboard_background_paint);
+      canvas.drawBitmap(_keyboardBitmap, 0f, 0f, null);
+      drawDynamicKeysAndEffects(canvas);
     }
+
+    drawSwipeTrails(canvas);
 
     long now = SystemClock.uptimeMillis();
     pruneReleasedTouchFx(now);
-    indexTouchFx();
-
-    // Check animation state only for effects, not once per keyboard key.
     boolean animateNextFrame = false;
     for (int i = 0; i < _touchFx.size(); i++)
       if (_touchFx.valueAt(i).needsFrame(now))
@@ -560,6 +578,35 @@ public class Keyboard2View extends View
     for (int i = 0; i < _releasedTouchFx.size(); i++)
       if (_releasedTouchFx.get(i).needsFrame(now))
         animateNextFrame = true;
+    if (animateNextFrame || !_releasedTouchFx.isEmpty())
+      postInvalidateOnAnimation();
+  }
+
+  // The keyboard's expensive static drawing is cached. Touch animation frames
+  // then composite this bitmap and redraw only keys whose visual state changed.
+  private void ensureKeyboardBitmap()
+  {
+    int width = getWidth();
+    int height = getHeight();
+    if (width <= 0 || height <= 0)
+      return;
+    if (_keyboardBitmap != null && !_keyboardBitmapDirty
+        && _keyboardBitmap.getWidth() == width
+        && _keyboardBitmap.getHeight() == height)
+      return;
+
+    if (_keyboardBitmap != null)
+      _keyboardBitmap.recycle();
+    _keyboardBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    Canvas bitmapCanvas = new Canvas(_keyboardBitmap);
+    drawKeyboardBase(bitmapCanvas);
+    _keyboardBitmapDirty = false;
+  }
+
+  private void drawKeyboardBase(Canvas canvas)
+  {
+    if (_tc.keyboard_background_paint != null)
+      canvas.drawRect(0, 0, getWidth(), getHeight(), _tc.keyboard_background_paint);
 
     float y = _tc.margin_top;
     for (KeyboardData.Row row : _keyboard.rows)
@@ -571,60 +618,98 @@ public class Keyboard2View extends View
       {
         x += k.shift * _keyWidth;
         float keyW = _keyWidth * k.width - _tc.horizontal_margin;
-        boolean isKeyDown = _pointers.isKeyDown(k);
-        TouchFx touchFx = _touchFxByKey.get(k);
-        float fxStrength = touchFx == null ? 0f : touchFx.strength(now);
-
-        boolean scaleKey = touchFx != null && !touchFx.swiped
-            && fxStrength > 0f;
-        if (scaleKey)
-        {
-          canvas.save();
-          float scale = 1f - 0.035f * fxStrength;
-          canvas.scale(scale, scale, x + keyW / 2f, y + keyH / 2f);
-        }
-
-        Theme.Computed.Key tc_key = isKeyDown ? _tc.key_activated : paintFor(k);
-        drawKeyFrame(canvas, x, y, keyW, keyH, tc_key);
-
-        if (touchFx != null && fxStrength > 0f)
-          drawTouchFx(canvas, touchFx, x, y, keyW, keyH, tc_key, fxStrength);
-
-        if (k.keys[0] != null)
-          drawLabel(canvas, k.keys[0], keyW / 2f + x, y, keyH, isKeyDown, tc_key);
-        for (int i = 1; i < 9; i++)
-        {
-          if (k.keys[i] != null)
-            drawSubLabel(canvas, k.keys[i], x, y, keyW, keyH, i, isKeyDown, tc_key);
-        }
-        drawIndication(canvas, k, x, y, keyW, keyH, _tc);
-
-        if (scaleKey)
-          canvas.restore();
+        Theme.Computed.Key keyTheme = paintFor(k);
+        drawKeyContents(canvas, k, x, y, keyW, keyH, false, keyTheme);
         x += _keyWidth * k.width;
       }
       y += row.height * _tc.row_height;
     }
+  }
 
-    if (_config != null && _config.swipeTrailEnabled)
+  private void drawDynamicKeysAndEffects(Canvas canvas)
+  {
+    long now = SystemClock.uptimeMillis();
+    indexTouchFx();
+    float y = _tc.margin_top;
+    for (KeyboardData.Row row : _keyboard.rows)
     {
-      if (_trails.size() > 0)
+      y += row.shift * _tc.row_height;
+      float x = _marginLeft + _tc.margin_left;
+      float keyH = row.height * _tc.row_height - _tc.vertical_margin;
+      for (KeyboardData.Key k : row.keys)
       {
-        _trailPaint.setColor(_theme.pressedColor);
-        _trailPaint.setStrokeWidth(_config.swipeTrailWidthPx);
-        _fxHaloPaint.setStrokeWidth(Math.max(_config.swipeTrailWidthPx * 3.2f, 4f));
-        _fxHaloPaint.setColor(withAlpha(_theme.pressedColor, 42));
-      }
-      for (int i = 0; i < _trails.size(); i++)
-      {
-        Trail trail = _trails.valueAt(i);
-        canvas.drawLine(trail.startX, trail.startY, trail.endX, trail.endY, _fxHaloPaint);
-        canvas.drawLine(trail.startX, trail.startY, trail.endX, trail.endY, _trailPaint);
-      }
-    }
+        x += k.shift * _keyWidth;
+        float keyW = _keyWidth * k.width - _tc.horizontal_margin;
+        boolean isKeyDown = _pointers.isKeyDown(k);
+        TouchFx fx = _touchFxByKey.get(k);
+        float strength = fx == null ? 0f : fx.strength(now);
+        boolean scaleKey = fx != null && !fx.swiped && strength > 0f;
 
-    if (animateNextFrame || !_releasedTouchFx.isEmpty())
-      postInvalidateOnAnimation();
+        if (isKeyDown || scaleKey)
+        {
+          int left = Math.max(0, (int)Math.floor(x));
+          int top = Math.max(0, (int)Math.floor(y));
+          int right = Math.min(_keyboardBitmap.getWidth(), (int)Math.ceil(x + keyW));
+          int bottom = Math.min(_keyboardBitmap.getHeight(), (int)Math.ceil(y + keyH));
+          if (right > left && bottom > top)
+          {
+            _tmpSrcRect.set(left, top, right, bottom);
+            _tmpDstRect.set(left, top, right, bottom);
+            canvas.drawBitmap(_keyboardBitmap, _tmpSrcRect, _tmpDstRect, null);
+          }
+
+          Theme.Computed.Key keyTheme =
+              isKeyDown ? _tc.key_activated : paintFor(k);
+          if (scaleKey)
+          {
+            canvas.save();
+            float scale = 1f - 0.035f * strength;
+            canvas.scale(scale, scale, x + keyW / 2f, y + keyH / 2f);
+          }
+          drawKeyContents(canvas, k, x, y, keyW, keyH, isKeyDown, keyTheme);
+          if (scaleKey)
+            canvas.restore();
+        }
+
+        if (fx != null && strength > 0f)
+        {
+          Theme.Computed.Key keyTheme =
+              isKeyDown ? _tc.key_activated : paintFor(k);
+          drawTouchFx(canvas, fx, x, y, keyW, keyH, keyTheme, strength);
+        }
+        x += _keyWidth * k.width;
+      }
+      y += row.height * _tc.row_height;
+    }
+  }
+
+  private void drawKeyContents(Canvas canvas, KeyboardData.Key key,
+      float x, float y, float keyW, float keyH, boolean isKeyDown,
+      Theme.Computed.Key keyTheme)
+  {
+    drawKeyFrame(canvas, x, y, keyW, keyH, keyTheme);
+    if (key.keys[0] != null)
+      drawLabel(canvas, key.keys[0], keyW / 2f + x, y, keyH, isKeyDown, keyTheme);
+    for (int i = 1; i < 9; i++)
+      if (key.keys[i] != null)
+        drawSubLabel(canvas, key.keys[i], x, y, keyW, keyH, i, isKeyDown, keyTheme);
+    drawIndication(canvas, key, x, y, keyW, keyH, _tc);
+  }
+
+  private void drawSwipeTrails(Canvas canvas)
+  {
+    if (_config == null || !_config.swipeTrailEnabled || _trails.size() == 0)
+      return;
+    _trailPaint.setColor(_theme.pressedColor);
+    _trailPaint.setStrokeWidth(_config.swipeTrailWidthPx);
+    _fxHaloPaint.setStrokeWidth(Math.max(_config.swipeTrailWidthPx * 3.2f, 4f));
+    _fxHaloPaint.setColor(withAlpha(_theme.pressedColor, 42));
+    for (int i = 0; i < _trails.size(); i++)
+    {
+      Trail trail = _trails.valueAt(i);
+      canvas.drawLine(trail.startX, trail.startY, trail.endX, trail.endY, _fxHaloPaint);
+      canvas.drawLine(trail.startX, trail.startY, trail.endX, trail.endY, _trailPaint);
+    }
   }
 
   private void pruneReleasedTouchFx(long now)
@@ -715,6 +800,12 @@ public class Keyboard2View extends View
     _trails.clear();
     _touchFx.clear();
     _releasedTouchFx.clear();
+    if (_keyboardBitmap != null)
+    {
+      _keyboardBitmap.recycle();
+      _keyboardBitmap = null;
+    }
+    _keyboardBitmapDirty = true;
     super.onDetachedFromWindow();
   }
 
