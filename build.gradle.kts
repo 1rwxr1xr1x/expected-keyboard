@@ -1,4 +1,3 @@
-import com.android.build.gradle.internal.api.BaseVariantOutputImpl
 import java.io.FileOutputStream
 
 plugins {
@@ -17,12 +16,12 @@ android {
   compileSdkVersion = "android-36"
 
   defaultConfig {
-    applicationId = "juloo.keyboard2"
+    applicationId = "1rwx1xr1x.expectedkeyboard"
     minSdk = 21
     targetSdk { version = release(36) }
     versionCode = 58
     versionName = "2.2.1"
-    vectorDrawables.generatedDensities() // Reproducibility
+    vectorDrawables.generatedDensities()
   }
 
   sourceSets {
@@ -75,7 +74,7 @@ android {
         "proguard-rules.pro")
       isShrinkResources = true
       isDebuggable = false
-      resValue("string", "app_name", "@string/app_name_release")
+      resValue("string", "app_name", "expected kb :]")
       signingConfig = signingConfigs["release"]
       isCrunchPngs = false // Reproducibility
     }
@@ -84,8 +83,7 @@ android {
       isMinifyEnabled = false
       isShrinkResources = false
       isDebuggable = true
-      applicationIdSuffix = ".debug"
-      resValue("string", "app_name", "@string/app_name_debug")
+      resValue("string", "app_name", "expected kb :]")
       resValue("bool", "debug_logs", "true")
       signingConfig = signingConfigs["debug"]
     }
@@ -97,6 +95,13 @@ android {
   }
 }
 
+androidComponents {
+  onVariants(selector().all()) { variant ->
+    variant.outputs.forEach { output ->
+      output.outputFileName.set("expected-keyboard-uhuhuh.apk")
+    }
+  }
+}
 
 // This raises an error with an informative message instead of the confusing
 // ndk-build errors that occur when submodules are not initialized.
@@ -192,8 +197,8 @@ val copyLayoutDefinitions by tasks.registering(Copy::class) {
 tasks.named("preBuild") {
   dependsOn(initDebugKeystore, copyRawQwertyUS, copyLayoutDefinitions)
   // 'mustRunAfter' defines ordering between tasks (which is required by
-  // Gradle) but doesn't create a dependency. These rules update files that are
-  // checked in the repository that don't need to be updated during regular
-  // builds.
+  // Gradle) but doesn't create a dependency. These rules update files that
+  // are checked in the repository that don't need to be updated during
+  // regular builds.
   mustRunAfter(genEmojis, genLayoutsList, compileComposeSequences, genMethodXml)
 }
