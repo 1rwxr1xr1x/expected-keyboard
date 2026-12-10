@@ -1,0 +1,70 @@
+===== GRADIENT CALL SITES =====
+srcs/juloo.keyboard2/Theme.java-462-        _symbol_sublabel_paint = init_label_paint(symbolFont);
+srcs/juloo.keyboard2/Theme.java-463-        _label_alpha_bits = (config.labelBrightness & 0xFF) << 24;
+srcs/juloo.keyboard2/Theme.java-464-      }
+srcs/juloo.keyboard2/Theme.java-465-
+srcs/juloo.keyboard2/Theme.java:466:      public void positionGradient(float y, float keyH)
+srcs/juloo.keyboard2/Theme.java-467-      {
+srcs/juloo.keyboard2/Theme.java-468-        if (_bg_gradient == null)
+srcs/juloo.keyboard2/Theme.java-469-          return;
+srcs/juloo.keyboard2/Theme.java-470-        _bg_gradient_matrix.setScale(1f, Math.max(1f, keyH));
+srcs/juloo.keyboard2/Theme.java-471-        _bg_gradient_matrix.postTranslate(0f, y);
+srcs/juloo.keyboard2/Theme.java-472-        _bg_gradient.setLocalMatrix(_bg_gradient_matrix);
+srcs/juloo.keyboard2/Theme.java-473-      }
+srcs/juloo.keyboard2/Theme.java-474-
+srcs/juloo.keyboard2/Theme.java:475:      public void applyOverrideFill(Paint paint, int overrideColor, float y, float keyH)
+srcs/juloo.keyboard2/Theme.java-476-      {
+srcs/juloo.keyboard2/Theme.java-477-        int fill = Color.argb(Color.alpha(_fill), Color.red(overrideColor),
+srcs/juloo.keyboard2/Theme.java-478-            Color.green(overrideColor), Color.blue(overrideColor));
+srcs/juloo.keyboard2/Theme.java-479-        paint.setColor(fill);
+--
+srcs/juloo.keyboard2/Keyboard2View.java-693-    float r = tc.border_radius;
+srcs/juloo.keyboard2/Keyboard2View.java-694-    float w = tc.border_width;
+srcs/juloo.keyboard2/Keyboard2View.java-695-    float padding = w / 2.f;
+srcs/juloo.keyboard2/Keyboard2View.java-696-    _tmpRect.set(x + padding, y + padding, x + keyW - padding, y + keyH - padding);
+srcs/juloo.keyboard2/Keyboard2View.java:697:    tc.positionGradient(y, keyH);
+srcs/juloo.keyboard2/Keyboard2View.java-698-    canvas.drawRoundRect(_tmpRect, r, r, tc.bg_paint);
+srcs/juloo.keyboard2/Keyboard2View.java-699-    if (w > 0.f)
+srcs/juloo.keyboard2/Keyboard2View.java-700-    {
+srcs/juloo.keyboard2/Keyboard2View.java-701-      if (tc.border_uniform)
+
+===== LABEL FACE =====
+package juloo.keyboard2;
+
+/**
+ * Which of the keyboard's three faces draws one label (local addition, no upstream counterpart).
+ *
+ * <p>{@link #KEY} is the bundled {@code special_font.ttf}, for values flagged
+ * {@link KeyValue#FLAG_KEY_FONT}. Every other label is text, except one that carries a
+ * private-use code point: those are Nerd Font icons (the space bar's window, session and palette
+ * swipes, any {@code tool:<id>:<glyph>} key) that only the symbols font holds. A font the user
+ * picks for labels almost never has them, so drawing them in it renders nothing. They get
+ * {@link #SYMBOL}; the symbols face has no letters, so any text beside the icon falls through to
+ * the system font.
+ */
+public enum LabelFace
+{
+  KEY, SYMBOL, TEXT;
+
+  public static LabelFace of(boolean keyFont, CharSequence label)
+  {
+    if (keyFont)
+      return KEY;
+    return hasIconGlyph(label) ? SYMBOL : TEXT;
+  }
+
+  /** Whether [label] holds a code point from a private-use area (BMP, plane 15 or plane 16). */
+  public static boolean hasIconGlyph(CharSequence label)
+  {
+    if (label == null)
+      return false;
+    for (int i = 0; i < label.length(); )
+    {
+      int cp = Character.codePointAt(label, i);
+      if ((cp >= 0xE000 && cp <= 0xF8FF) || cp >= 0xF0000)
+        return true;
+      i += Character.charCount(cp);
+    }
+    return false;
+  }
+}

@@ -1,0 +1,5315 @@
+
+========== CURRENT: Config.java ==========
+package juloo.keyboard2;
+
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.util.DisplayMetrics;
+import android.util.TypedValue;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import juloo.cdict.Cdict;
+import juloo.keyboard2.dict.Dictionaries;
+import juloo.keyboard2.prefs.CustomExtraKeysPreference;
+import juloo.keyboard2.prefs.ExtraKeysPreference;
+import juloo.keyboard2.prefs.LayoutsPreference;
+import android.graphics.Typeface;
+
+
+public final class Config
+{
+  /**
+   * Width of the Android phones is around 300-600dp in portrait, 600-1400dp in landscape,
+   * depending on the user's size settings.
+   *
+   * 600 dp seems a reasonable midpoint to determine whether the current orientation of the device is "wide"
+   * (landsacpe, tablet, unfolded foldable etc.) or not, to switch to a different layout.
+   */
+  public static final int WIDE_DEVICE_THRESHOLD = 600;
+
+  private final SharedPreferences _prefs;
+
+  // From resources
+  public final float marginTop;
+  public final float keyPadding;
+
+  public final float labelTextSize;
+  public final float sublabelTextSize;
+
+  // From preferences
+  /** [null] represent the [system] layout. */
+  public List<KeyboardData> layouts;
+  public boolean show_numpad = false;
+  // From the 'numpad_layout' option, also apply to the numeric pane.
+  public boolean inverse_numpad = false;
+  public boolean add_number_row;
+  public boolean number_row_symbols;
+  public float swipe_dist_px;
+  public float slide_step_px;
+  public boolean suggestions_enabled;
+  public boolean suggestions_add_space;
+  // Let the system handle vibration when false.
+  public boolean vibrate_custom;
+  // Control the vibration if [vibrate_custom] is true.
+  public long vibrate_duration;
+  public long longPressTimeout;
+  public long longPressInterval;
+  public boolean keyrepeat_enabled;
+  public float margin_bottom;
+  public int keyboard_rows_height_pixels;
+  public int screenHeightPixels;
+  public float horizontal_margin;
+  public float key_vertical_margin;
+  public float key_horizontal_margin;
+  public int labelBrightness; // 0 - 255
+  public int keyboardOpacity; // 0 - 255
+  public float customBorderRadius; // 0 - 1
+  public float customBorderLineWidth; // dp
+  public int keyOpacity; // 0 - 255
+  public int keyActivatedOpacity; // 0 - 255
+  public boolean double_tap_lock_shift;
+  public float characterSize; // Ratio
+  public int theme; // Values are R.style.*
+  public boolean autocapitalisation;
+  public KeyValue change_method_key_replacement;
+  public NumberLayout selected_number_layout;
+  public boolean borderConfig;
+  public int circle_sensitivity;
+  public boolean clipboard_history_enabled;
+  public int clipboard_history_duration;
+  public boolean space_bar_auto_complete;
+  public boolean physical_keyboard_hide;
+
+  // Dynamically set
+  /** Configuration options implied by the connected editor. */
+  public EditorConfig editor_config;
+  public boolean shouldOfferVoiceTyping;
+  public ExtraKeys extra_keys_subtype;
+  public Map<KeyValue, KeyboardData.PreferredPos> extra_keys_param;
+  public Map<KeyValue, KeyboardData.PreferredPos> extra_keys_custom;
+  public DeviceLocales device_locales = null;
+  public Cdict current_dictionary = null; // Might be 'null'.
+  public Cdict emoji_dictionary = null; // Might be 'null'.
+  public String current_dictionary_name = null; // Internal name for the current dictionary
+  /** Whether to show the dictionary switching button in the candidates view. */
+  public boolean should_show_dictionary_switch = false;
+  public IKeyEventHandler handler;
+  public boolean orientation_landscape = false;
+  public boolean foldable_unfolded = false;
+  public boolean wide_screen = false;
+  /** Index in 'layouts' of the currently used layout. See
+      [get_current_layout()] and [set_current_layout()]. */
+  int current_layout_narrow;
+  int current_layout_wide;
+  /** Whether to automatically split the layout. */
+  public boolean split_layout;
+  // --- Bridge fields & new visual/touch options from Termux Launcher ---
+  public float marginTopPx;
+  public float keyPaddingPx;
+  public float labelSizeRatio;
+  public float sublabelSizeRatio;
+  public float horizontalKeyMarginRatio;
+  public float verticalKeyMarginRatio;
+  public float bottomMarginPx;
+  public float horizontalMarginPx;
+  public boolean bordersEnabled;
+  public float borderRadiusPx;
+  public float borderWidthPx;
+  public int activatedKeyOpacity;
+  public float swipeDistancePx;
+  public float sliderStepPx;
+  public int circleSensitivity;
+  public long longPressTimeoutMs;
+  public long repeatIntervalMs;
+  public boolean keyRepeatEnabled;
+  public boolean doubleTapShiftLock;
+
+  // New features from Termux Launcher
+  public boolean swipeTrailEnabled = true;
+  public float swipeTrailWidthPx;
+  public boolean keySoundEnabled = false;
+  public Typeface labelFont = null;
+  public Typeface symbolFont = null;
+
+  private Config(SharedPreferences prefs, Resources res,
+      Boolean foldableUnfolded, Dictionaries dicts)
+  {
+    _prefs = prefs;
+    editor_config = new EditorConfig();
+    // static values
+    marginTop = res.getDimension(R.dimen.margin_top);
+    keyPadding = res.getDimension(R.dimen.key_padding);
+    labelTextSize = 0.33f;
+    sublabelTextSize = 0.22f;
+    // from prefs
+    refresh(res, foldableUnfolded, dicts);
+    // initialized later
+    shouldOfferVoiceTyping = false;
+    extra_keys_subtype = null;
+  }
+
+  /*
+   ** Reload prefs
+   */
+  public void refresh(Resources res, Boolean foldableUnfolded, Dictionaries dicts)
+  {
+    DisplayMetrics dm = res.getDisplayMetrics();
+    orientation_landscape = res.getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    foldable_unfolded = foldableUnfolded;
+
+    float characterSizeScale = 1.f;
+    String show_numpad_s = _prefs.getString("show_numpad", "never");
+    show_numpad = "always".equals(show_numpad_s);
+    int keyboardHeightPercent;
+    if (orientation_landscape)
+    {
+      if ("landscape".equals(show_numpad_s))
+        show_numpad = true;
+      keyboardHeightPercent = _prefs.getInt(foldable_unfolded ? "keyboard_height_landscape_unfolded" : "keyboard_height_landscape", 50);
+      characterSizeScale = 1.25f;
+    }
+    else
+    {
+      keyboardHeightPercent = _prefs.getInt(foldable_unfolded ? "keyboard_height_unfolded" : "keyboard_height", 35);
+    }
+    layouts = LayoutsPreference.load_from_preferences(res, _prefs);
+    inverse_numpad = _prefs.getString("numpad_layout", "default").equals("low_first");
+    String number_row = _prefs.getString("number_row", "no_number_row");
+    add_number_row = !number_row.equals("no_number_row");
+    number_row_symbols = number_row.equals("symbols");
+    suggestions_enabled = _prefs.getBoolean("suggestions", true);
+    suggestions_add_space = _prefs.getBoolean("suggestions_add_space", true);
+    // The baseline for the swipe distance correspond to approximately the
+    // width of a key in portrait mode, as most layouts have 10 columns.
+    // Multipled by the DPI ratio because most swipes are made in the diagonals.
+    // The option value uses an unnamed scale where the baseline is around 25.
+    float dpi_ratio = Math.max(dm.xdpi, dm.ydpi) / Math.min(dm.xdpi, dm.ydpi);
+    float swipe_scaling = Math.min(dm.widthPixels, dm.heightPixels) / 10.f * dpi_ratio;
+    float swipe_dist_value = Float.valueOf(_prefs.getString("swipe_dist", "15"));
+    swipe_dist_px = swipe_dist_value / 25.f * swipe_scaling;
+    float slider_sensitivity = Float.valueOf(_prefs.getString("slider_sensitivity", "30")) / 100.f;
+    slide_step_px = slider_sensitivity * swipe_scaling;
+    vibrate_custom = _prefs.getBoolean("vibrate_custom", false);
+    vibrate_duration = _prefs.getInt("vibrate_duration", 20);
+    longPressTimeout = _prefs.getInt("longpress_timeout", 600);
+    longPressInterval = _prefs.getInt("longpress_interval", 65);
+    keyrepeat_enabled = _prefs.getBoolean("keyrepeat_enabled", true);
+    margin_bottom = get_dip_pref_oriented(dm, "margin_bottom", 7, 3);
+    key_vertical_margin = get_dip_pref(dm, "key_vertical_margin", 1.5f) / 100;
+    key_horizontal_margin = get_dip_pref(dm, "key_horizontal_margin", 2) / 100;
+    // Label brightness is used as the alpha channel
+    labelBrightness = _prefs.getInt("label_brightness", 100) * 255 / 100;
+    // Keyboard opacity
+    keyboardOpacity = _prefs.getInt("keyboard_opacity", 100) * 255 / 100;
+    keyOpacity = _prefs.getInt("key_opacity", 100) * 255 / 100;
+    keyActivatedOpacity = _prefs.getInt("key_activated_opacity", 100) * 255 / 100;
+    // keyboard border settings
+    borderConfig = _prefs.getBoolean("border_config", false);
+    customBorderRadius = _prefs.getInt("custom_border_radius", 0) / 100.f;
+    customBorderLineWidth = get_dip_pref(dm, "custom_border_line_width", 0);
+    screenHeightPixels = dm.heightPixels;
+    // Row height is proportional to the screen size.
+    // The keyboard is keyboardHeightPercent of the screen height on 16/9
+    // screens (or less) and with a 3.95 high layout (in KeyboardData unit)
+    float base_height = Math.min(dm.heightPixels, dm.widthPixels * 16.f / 9.f);
+    keyboard_rows_height_pixels = (int)(base_height * keyboardHeightPercent / 395);
+    horizontal_margin =
+      get_dip_pref_oriented(dm, "horizontal_margin", 3, 28);
+    double_tap_lock_shift = _prefs.getBoolean("lock_double_tap", false);
+    characterSize =
+      _prefs.getFloat("character_size", 1.15f)
+      * characterSizeScale;
+    theme = getThemeId(res, _prefs.getString("theme", ""));
+    autocapitalisation = _prefs.getBoolean("autocapitalisation", true);
+    change_method_key_replacement = get_change_method_key_replacement(_prefs);
+    extra_keys_param = ExtraKeysPreference.get_extra_keys(_prefs);
+    extra_keys_custom = CustomExtraKeysPreference.get(_prefs);
+    selected_number_layout = NumberLayout.of_string(_prefs.getString("number_entry_layout", "pin"));
+    current_layout_narrow = _prefs.getInt("current_layout_portrait", 0);
+    current_layout_wide = _prefs.getInt("current_layout_landscape", 0);
+    circle_sensitivity = Integer.valueOf(_prefs.getString("circle_sensitivity", "2"));
+    clipboard_history_enabled = _prefs.getBoolean("clipboard_history_enabled", false);
+    clipboard_history_duration = Integer.parseInt(_prefs.getString("clipboard_history_duration", "5"));
+    space_bar_auto_complete = _prefs.getBoolean("space_bar_auto_complete", false);
+    physical_keyboard_hide = _prefs.getString("physical_keyboard_behavior", "hide").equals("hide");
+    float screen_width_dp = dm.widthPixels / dm.density;
+    wide_screen = screen_width_dp >= WIDE_DEVICE_THRESHOLD;
+    split_layout = get_split_layout();
+    // Sync bridge fields with Unexpected Keyboard's existing settings
+    marginTopPx = marginTop;
+    keyPaddingPx = keyPadding;
+    labelSizeRatio = labelTextSize;
+    sublabelSizeRatio = sublabelTextSize;
+    horizontalKeyMarginRatio = key_horizontal_margin;
+    verticalKeyMarginRatio = key_vertical_margin;
+    bottomMarginPx = margin_bottom;
+    horizontalMarginPx = horizontal_margin;
+    bordersEnabled = borderConfig;
+    borderRadiusPx = customBorderRadius * (dm.widthPixels / 10.f);
+    borderWidthPx = customBorderLineWidth;
+    activatedKeyOpacity = keyActivatedOpacity;
+    swipeDistancePx = swipe_dist_px;
+    sliderStepPx = slide_step_px;
+    circleSensitivity = circle_sensitivity;
+    longPressTimeoutMs = longPressTimeout;
+    repeatIntervalMs = longPressInterval;
+    keyRepeatEnabled = keyrepeat_enabled;
+    doubleTapShiftLock = double_tap_lock_shift;
+
+    // New visual options (can also be hooked to _prefs later if desired)
+    swipeTrailEnabled = _prefs.getBoolean("swipe_trail_enabled", true);
+    swipeTrailWidthPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 3f, dm);
+    keySoundEnabled = _prefs.getBoolean("key_sound_enabled", false);
+  }
+
+  public int get_current_layout()
+  {
+    return (wide_screen)
+            ? current_layout_wide : current_layout_narrow;
+  }
+
+  public void set_current_layout(int l)
+  {
+    if (wide_screen)
+      current_layout_wide = l;
+    else
+      current_layout_narrow = l;
+
+    SharedPreferences.Editor e = _prefs.edit();
+    e.putInt("current_layout_portrait", current_layout_narrow);
+    e.putInt("current_layout_landscape", current_layout_wide);
+    e.apply();
+  }
+
+  public void set_clipboard_history_enabled(boolean e)
+  {
+    clipboard_history_enabled = e;
+    _prefs.edit().putBoolean("clipboard_history_enabled", e).apply();
+  }
+
+  private float get_dip_pref(DisplayMetrics dm, String pref_name, float def)
+  {
+    float value;
+    try { value = _prefs.getInt(pref_name, -1); }
+    catch (Exception e) { value = _prefs.getFloat(pref_name, -1f); }
+    if (value < 0f)
+      value = def;
+    return (TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, dm));
+  }
+
+  /** [get_dip_pref] depending on orientation. */
+  float get_dip_pref_oriented(DisplayMetrics dm, String pref_base_name, float def_port, float def_land)
+  {
+    final String suffix;
+    if (foldable_unfolded) {
+      suffix = orientation_landscape ? "_landscape_unfolded" : "_portrait_unfolded";
+    } else {
+      suffix = orientation_landscape ? "_landscape" : "_portrait";
+    }
+
+    float def = orientation_landscape ? def_land : def_port;
+    return get_dip_pref(dm, pref_base_name + suffix, def);
+  }
+
+  private int getThemeId(Resources res, String theme_name)
+  {
+    int night_mode = res.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+    switch (theme_name)
+    {
+      case "light": return R.style.Light;
+      case "black": return R.style.Black;
+      case "altblack": return R.style.AltBlack;
+      case "dark": return R.style.Dark;
+      case "white": return R.style.White;
+      case "epaper": return R.style.ePaper;
+      case "desert": return R.style.Desert;
+      case "jungle": return R.style.Jungle;
+      case "monetlight": return R.style.MonetLight;
+      case "monetdark": return R.style.MonetDark;
+      case "monet":
+        if ((night_mode & Configuration.UI_MODE_NIGHT_NO) != 0)
+          return R.style.MonetLight;
+        return R.style.MonetDark;
+      case "rosepine": return R.style.RosePine;
+      case "everforestlight": return R.style.EverforestLight;
+      case "cobalt": return R.style.Cobalt;
+      case "pine": return R.style.Pine;
+      case "epaperblack": return R.style.ePaperBlack;
+      case "dracula": return R.style.Dracula;
+      case "gradientpurplepink": return R.style.GradientPurplePink;
+      default:
+      case "system":
+        if ((night_mode & Configuration.UI_MODE_NIGHT_NO) != 0)
+          return R.style.Light;
+        return R.style.Dark;
+    }
+  }
+
+  private static KeyValue get_change_method_key_replacement(SharedPreferences prefs)
+  {
+    switch (prefs.getString("change_method_key_replacement", "prev"))
+    {
+      case "prev": return KeyValue.CHANGE_METHOD_PREV;
+      case "next": return KeyValue.CHANGE_METHOD_NEXT;
+      default:
+      case "picker": return KeyValue.CHANGE_METHOD;
+    }
+  }
+
+  final boolean get_split_layout()
+  {
+    switch (_prefs.getString("split_layout", "wide"))
+    {
+      case "wide": return wide_screen;
+      case "landscape": return orientation_landscape;
+      default: return false;
+    }
+  }
+
+  private static Config _globalConfig = null;
+
+  public static void initGlobalConfig(SharedPreferences prefs, Resources res,
+      Boolean foldableUnfolded, Dictionaries dicts)
+  {
+    migrate(prefs);
+    _globalConfig = new Config(prefs, res, foldableUnfolded, dicts);
+    LayoutModifier.init(_globalConfig, res);
+  }
+
+  public static Config globalConfig()
+  {
+    return _globalConfig;
+  }
+
+  public static SharedPreferences globalPrefs()
+  {
+    return _globalConfig._prefs;
+  }
+
+  public static interface IKeyEventHandler
+  {
+    public void key_down(KeyValue value, boolean is_swipe);
+    public void key_up(KeyValue value, Pointers.Modifiers mods);
+    public void mods_changed(Pointers.Modifiers mods);
+    public void suggestion_entered(String text);
+  }
+
+  /** Config migrations. */
+
+  private static int CONFIG_VERSION = 4;
+
+  public static void migrate(SharedPreferences prefs)
+  {
+    int saved_version = prefs.getInt("version", 0);
+    Logs.debug_config_migration(saved_version, CONFIG_VERSION);
+    if (saved_version == CONFIG_VERSION)
+      return;
+    SharedPreferences.Editor e = prefs.edit();
+    e.putInt("version", CONFIG_VERSION);
+    // Migrations might run on an empty [prefs] for new installs, in this case
+    // they set the default values of complex options.
+    switch (saved_version)
+    {
+      case 0:
+        // Primary, secondary and custom layout options are merged into the new
+        // Layouts option. This also sets the default value.
+        List<LayoutsPreference.Layout> l = new ArrayList<LayoutsPreference.Layout>();
+        l.add(migrate_layout(prefs.getString("layout", "system")));
+        String snd_layout = prefs.getString("second_layout", "none");
+        if (snd_layout != null && !snd_layout.equals("none"))
+          l.add(migrate_layout(snd_layout));
+        String custom_layout = prefs.getString("custom_layout", "");
+        if (custom_layout != null && !custom_layout.equals(""))
+          l.add(LayoutsPreference.CustomLayout.parse(custom_layout));
+        LayoutsPreference.save_to_preferences(e, l);
+        // Fallthrough
+      case 1:
+        boolean add_number_row = prefs.getBoolean("number_row", false);
+        e.putString("number_row", add_number_row ? "no_symbols" : "no_number_row");
+        // Fallthrough
+      case 2:
+        if (!prefs.contains("number_entry_layout")) {
+          e.putString("number_entry_layout", prefs.getBoolean("pin_entry_enabled", true) ? "pin" : "number");
+        }
+        // Fallthrough
+      case 3:
+        e.putString("change_method_key_replacement",
+            prefs.getBoolean("switch_input_immediate", false) ? "prev" : "picker");
+        // Fallthrough
+      case 4:
+      default: break;
+    }
+    e.apply();
+  }
+
+  private static LayoutsPreference.Layout migrate_layout(String name)
+  {
+    if (name == null || name.equals("system"))
+      return new LayoutsPreference.SystemLayout();
+    return new LayoutsPreference.NamedLayout(name);
+  }
+}
+
+========== UPSTREAM: Config.java ==========
+package juloo.keyboard2;
+
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.util.DisplayMetrics;
+import android.util.TypedValue;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import juloo.cdict.Cdict;
+import juloo.keyboard2.dict.Dictionaries;
+import juloo.keyboard2.prefs.CustomExtraKeysPreference;
+import juloo.keyboard2.prefs.ExtraKeysPreference;
+import juloo.keyboard2.prefs.LayoutsPreference;
+
+public final class Config
+{
+  /**
+   * Width of the Android phones is around 300-600dp in portrait, 600-1400dp in landscape,
+   * depending on the user's size settings.
+   *
+   * 600 dp seems a reasonable midpoint to determine whether the current orientation of the device is "wide"
+   * (landsacpe, tablet, unfolded foldable etc.) or not, to switch to a different layout.
+   */
+  public static final int WIDE_DEVICE_THRESHOLD = 600;
+
+  private final SharedPreferences _prefs;
+
+  // From resources
+  public final float marginTop;
+  public final float keyPadding;
+
+  public final float labelTextSize;
+  public final float sublabelTextSize;
+
+  // From preferences
+  /** [null] represent the [system] layout. */
+  public List<KeyboardData> layouts;
+  public boolean show_numpad = false;
+  // From the 'numpad_layout' option, also apply to the numeric pane.
+  public boolean inverse_numpad = false;
+  public boolean add_number_row;
+  public boolean number_row_symbols;
+  public float swipe_dist_px;
+  public float slide_step_px;
+  public boolean suggestions_enabled;
+  public boolean suggestions_add_space;
+  // Let the system handle vibration when false.
+  public boolean vibrate_custom;
+  // Control the vibration if [vibrate_custom] is true.
+  public long vibrate_duration;
+  public long longPressTimeout;
+  public long longPressInterval;
+  public boolean keyrepeat_enabled;
+  public float margin_bottom;
+  public int keyboard_rows_height_pixels;
+  public int screenHeightPixels;
+  public float horizontal_margin;
+  public float key_vertical_margin;
+  public float key_horizontal_margin;
+  public int labelBrightness; // 0 - 255
+  public int keyboardOpacity; // 0 - 255
+  public float customBorderRadius; // 0 - 1
+  public float customBorderLineWidth; // dp
+  public int keyOpacity; // 0 - 255
+  public int keyActivatedOpacity; // 0 - 255
+  public boolean double_tap_lock_shift;
+  public float characterSize; // Ratio
+  public int theme; // Values are R.style.*
+  public boolean autocapitalisation;
+  public KeyValue change_method_key_replacement;
+  public NumberLayout selected_number_layout;
+  public boolean borderConfig;
+  public int circle_sensitivity;
+  public boolean clipboard_history_enabled;
+  public int clipboard_history_duration;
+  public boolean space_bar_auto_complete;
+  public boolean physical_keyboard_hide;
+
+  // Dynamically set
+  /** Configuration options implied by the connected editor. */
+  public EditorConfig editor_config;
+  public boolean shouldOfferVoiceTyping;
+  public ExtraKeys extra_keys_subtype;
+  public Map<KeyValue, KeyboardData.PreferredPos> extra_keys_param;
+  public Map<KeyValue, KeyboardData.PreferredPos> extra_keys_custom;
+  public DeviceLocales device_locales = null;
+  public Cdict current_dictionary = null; // Might be 'null'.
+  public Cdict emoji_dictionary = null; // Might be 'null'.
+  public String current_dictionary_name = null; // Internal name for the current dictionary
+  /** Whether to show the dictionary switching button in the candidates view. */
+  public boolean should_show_dictionary_switch = false;
+  public IKeyEventHandler handler;
+  public boolean orientation_landscape = false;
+  public boolean foldable_unfolded = false;
+  public boolean wide_screen = false;
+  /** Index in 'layouts' of the currently used layout. See
+      [get_current_layout()] and [set_current_layout()]. */
+  int current_layout_narrow;
+  int current_layout_wide;
+  /** Whether to automatically split the layout. */
+  public boolean split_layout;
+
+  private Config(SharedPreferences prefs, Resources res,
+      Boolean foldableUnfolded, Dictionaries dicts)
+  {
+    _prefs = prefs;
+    editor_config = new EditorConfig();
+    // static values
+    marginTop = res.getDimension(R.dimen.margin_top);
+    keyPadding = res.getDimension(R.dimen.key_padding);
+    labelTextSize = 0.33f;
+    sublabelTextSize = 0.22f;
+    // from prefs
+    refresh(res, foldableUnfolded, dicts);
+    // initialized later
+    shouldOfferVoiceTyping = false;
+    extra_keys_subtype = null;
+  }
+
+  /*
+   ** Reload prefs
+   */
+  public void refresh(Resources res, Boolean foldableUnfolded, Dictionaries dicts)
+  {
+    DisplayMetrics dm = res.getDisplayMetrics();
+    orientation_landscape = res.getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    foldable_unfolded = foldableUnfolded;
+
+    float characterSizeScale = 1.f;
+    String show_numpad_s = _prefs.getString("show_numpad", "never");
+    show_numpad = "always".equals(show_numpad_s);
+    int keyboardHeightPercent;
+    if (orientation_landscape)
+    {
+      if ("landscape".equals(show_numpad_s))
+        show_numpad = true;
+      keyboardHeightPercent = _prefs.getInt(foldable_unfolded ? "keyboard_height_landscape_unfolded" : "keyboard_height_landscape", 50);
+      characterSizeScale = 1.25f;
+    }
+    else
+    {
+      keyboardHeightPercent = _prefs.getInt(foldable_unfolded ? "keyboard_height_unfolded" : "keyboard_height", 35);
+    }
+    layouts = LayoutsPreference.load_from_preferences(res, _prefs);
+    inverse_numpad = _prefs.getString("numpad_layout", "default").equals("low_first");
+    String number_row = _prefs.getString("number_row", "no_number_row");
+    add_number_row = !number_row.equals("no_number_row");
+    number_row_symbols = number_row.equals("symbols");
+    suggestions_enabled = _prefs.getBoolean("suggestions", true);
+    suggestions_add_space = _prefs.getBoolean("suggestions_add_space", true);
+    // The baseline for the swipe distance correspond to approximately the
+    // width of a key in portrait mode, as most layouts have 10 columns.
+    // Multipled by the DPI ratio because most swipes are made in the diagonals.
+    // The option value uses an unnamed scale where the baseline is around 25.
+    float dpi_ratio = Math.max(dm.xdpi, dm.ydpi) / Math.min(dm.xdpi, dm.ydpi);
+    float swipe_scaling = Math.min(dm.widthPixels, dm.heightPixels) / 10.f * dpi_ratio;
+    float swipe_dist_value = Float.valueOf(_prefs.getString("swipe_dist", "15"));
+    swipe_dist_px = swipe_dist_value / 25.f * swipe_scaling;
+    float slider_sensitivity = Float.valueOf(_prefs.getString("slider_sensitivity", "30")) / 100.f;
+    slide_step_px = slider_sensitivity * swipe_scaling;
+    vibrate_custom = _prefs.getBoolean("vibrate_custom", false);
+    vibrate_duration = _prefs.getInt("vibrate_duration", 20);
+    longPressTimeout = _prefs.getInt("longpress_timeout", 600);
+    longPressInterval = _prefs.getInt("longpress_interval", 65);
+    keyrepeat_enabled = _prefs.getBoolean("keyrepeat_enabled", true);
+    margin_bottom = get_dip_pref_oriented(dm, "margin_bottom", 7, 3);
+    key_vertical_margin = get_dip_pref(dm, "key_vertical_margin", 1.5f) / 100;
+    key_horizontal_margin = get_dip_pref(dm, "key_horizontal_margin", 2) / 100;
+    // Label brightness is used as the alpha channel
+    labelBrightness = _prefs.getInt("label_brightness", 100) * 255 / 100;
+    // Keyboard opacity
+    keyboardOpacity = _prefs.getInt("keyboard_opacity", 100) * 255 / 100;
+    keyOpacity = _prefs.getInt("key_opacity", 100) * 255 / 100;
+    keyActivatedOpacity = _prefs.getInt("key_activated_opacity", 100) * 255 / 100;
+    // keyboard border settings
+    borderConfig = _prefs.getBoolean("border_config", false);
+    customBorderRadius = _prefs.getInt("custom_border_radius", 0) / 100.f;
+    customBorderLineWidth = get_dip_pref(dm, "custom_border_line_width", 0);
+    screenHeightPixels = dm.heightPixels;
+    // Row height is proportional to the screen size.
+    // The keyboard is keyboardHeightPercent of the screen height on 16/9
+    // screens (or less) and with a 3.95 high layout (in KeyboardData unit)
+    float base_height = Math.min(dm.heightPixels, dm.widthPixels * 16.f / 9.f);
+    keyboard_rows_height_pixels = (int)(base_height * keyboardHeightPercent / 395);
+    horizontal_margin =
+      get_dip_pref_oriented(dm, "horizontal_margin", 3, 28);
+    double_tap_lock_shift = _prefs.getBoolean("lock_double_tap", false);
+    characterSize =
+      _prefs.getFloat("character_size", 1.15f)
+      * characterSizeScale;
+    theme = getThemeId(res, _prefs.getString("theme", ""));
+    autocapitalisation = _prefs.getBoolean("autocapitalisation", true);
+    change_method_key_replacement = get_change_method_key_replacement(_prefs);
+    extra_keys_param = ExtraKeysPreference.get_extra_keys(_prefs);
+    extra_keys_custom = CustomExtraKeysPreference.get(_prefs);
+    selected_number_layout = NumberLayout.of_string(_prefs.getString("number_entry_layout", "pin"));
+    current_layout_narrow = _prefs.getInt("current_layout_portrait", 0);
+    current_layout_wide = _prefs.getInt("current_layout_landscape", 0);
+    circle_sensitivity = Integer.valueOf(_prefs.getString("circle_sensitivity", "2"));
+    clipboard_history_enabled = _prefs.getBoolean("clipboard_history_enabled", false);
+    clipboard_history_duration = Integer.parseInt(_prefs.getString("clipboard_history_duration", "5"));
+    space_bar_auto_complete = _prefs.getBoolean("space_bar_auto_complete", false);
+    physical_keyboard_hide = _prefs.getString("physical_keyboard_behavior", "hide").equals("hide");
+    float screen_width_dp = dm.widthPixels / dm.density;
+    wide_screen = screen_width_dp >= WIDE_DEVICE_THRESHOLD;
+    split_layout = get_split_layout();
+  }
+
+  public int get_current_layout()
+  {
+    return (wide_screen)
+            ? current_layout_wide : current_layout_narrow;
+  }
+
+  public void set_current_layout(int l)
+  {
+    if (wide_screen)
+      current_layout_wide = l;
+    else
+      current_layout_narrow = l;
+
+    SharedPreferences.Editor e = _prefs.edit();
+    e.putInt("current_layout_portrait", current_layout_narrow);
+    e.putInt("current_layout_landscape", current_layout_wide);
+    e.apply();
+  }
+
+  public void set_clipboard_history_enabled(boolean e)
+  {
+    clipboard_history_enabled = e;
+    _prefs.edit().putBoolean("clipboard_history_enabled", e).apply();
+  }
+
+  private float get_dip_pref(DisplayMetrics dm, String pref_name, float def)
+  {
+    float value;
+    try { value = _prefs.getInt(pref_name, -1); }
+    catch (Exception e) { value = _prefs.getFloat(pref_name, -1f); }
+    if (value < 0f)
+      value = def;
+    return (TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, dm));
+  }
+
+  /** [get_dip_pref] depending on orientation. */
+  float get_dip_pref_oriented(DisplayMetrics dm, String pref_base_name, float def_port, float def_land)
+  {
+    final String suffix;
+    if (foldable_unfolded) {
+      suffix = orientation_landscape ? "_landscape_unfolded" : "_portrait_unfolded";
+    } else {
+      suffix = orientation_landscape ? "_landscape" : "_portrait";
+    }
+
+    float def = orientation_landscape ? def_land : def_port;
+    return get_dip_pref(dm, pref_base_name + suffix, def);
+  }
+
+  private int getThemeId(Resources res, String theme_name)
+  {
+    int night_mode = res.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+    switch (theme_name)
+    {
+      case "light": return R.style.Light;
+      case "black": return R.style.Black;
+      case "altblack": return R.style.AltBlack;
+      case "dark": return R.style.Dark;
+      case "white": return R.style.White;
+      case "epaper": return R.style.ePaper;
+      case "desert": return R.style.Desert;
+      case "jungle": return R.style.Jungle;
+      case "monetlight": return R.style.MonetLight;
+      case "monetdark": return R.style.MonetDark;
+      case "monet":
+        if ((night_mode & Configuration.UI_MODE_NIGHT_NO) != 0)
+          return R.style.MonetLight;
+        return R.style.MonetDark;
+      case "rosepine": return R.style.RosePine;
+      case "everforestlight": return R.style.EverforestLight;
+      case "cobalt": return R.style.Cobalt;
+      case "pine": return R.style.Pine;
+      case "epaperblack": return R.style.ePaperBlack;
+      case "dracula": return R.style.Dracula;
+      case "gradientpurplepink": return R.style.GradientPurplePink;
+      default:
+      case "system":
+        if ((night_mode & Configuration.UI_MODE_NIGHT_NO) != 0)
+          return R.style.Light;
+        return R.style.Dark;
+    }
+  }
+
+  private static KeyValue get_change_method_key_replacement(SharedPreferences prefs)
+  {
+    switch (prefs.getString("change_method_key_replacement", "prev"))
+    {
+      case "prev": return KeyValue.CHANGE_METHOD_PREV;
+      case "next": return KeyValue.CHANGE_METHOD_NEXT;
+      default:
+      case "picker": return KeyValue.CHANGE_METHOD;
+    }
+  }
+
+  final boolean get_split_layout()
+  {
+    switch (_prefs.getString("split_layout", "wide"))
+    {
+      case "wide": return wide_screen;
+      case "landscape": return orientation_landscape;
+      default: return false;
+    }
+  }
+
+  private static Config _globalConfig = null;
+
+  public static void initGlobalConfig(SharedPreferences prefs, Resources res,
+      Boolean foldableUnfolded, Dictionaries dicts)
+  {
+    migrate(prefs);
+    _globalConfig = new Config(prefs, res, foldableUnfolded, dicts);
+    LayoutModifier.init(_globalConfig, res);
+  }
+
+  public static Config globalConfig()
+  {
+    return _globalConfig;
+  }
+
+  public static SharedPreferences globalPrefs()
+  {
+    return _globalConfig._prefs;
+  }
+
+  public static interface IKeyEventHandler
+  {
+    public void key_down(KeyValue value, boolean is_swipe);
+    public void key_up(KeyValue value, Pointers.Modifiers mods);
+    public void mods_changed(Pointers.Modifiers mods);
+    public void suggestion_entered(String text);
+  }
+
+  /** Config migrations. */
+
+  private static int CONFIG_VERSION = 4;
+
+  public static void migrate(SharedPreferences prefs)
+  {
+    int saved_version = prefs.getInt("version", 0);
+    Logs.debug_config_migration(saved_version, CONFIG_VERSION);
+    if (saved_version == CONFIG_VERSION)
+      return;
+    SharedPreferences.Editor e = prefs.edit();
+    e.putInt("version", CONFIG_VERSION);
+    // Migrations might run on an empty [prefs] for new installs, in this case
+    // they set the default values of complex options.
+    switch (saved_version)
+    {
+      case 0:
+        // Primary, secondary and custom layout options are merged into the new
+        // Layouts option. This also sets the default value.
+        List<LayoutsPreference.Layout> l = new ArrayList<LayoutsPreference.Layout>();
+        l.add(migrate_layout(prefs.getString("layout", "system")));
+        String snd_layout = prefs.getString("second_layout", "none");
+        if (snd_layout != null && !snd_layout.equals("none"))
+          l.add(migrate_layout(snd_layout));
+        String custom_layout = prefs.getString("custom_layout", "");
+        if (custom_layout != null && !custom_layout.equals(""))
+          l.add(LayoutsPreference.CustomLayout.parse(custom_layout));
+        LayoutsPreference.save_to_preferences(e, l);
+        // Fallthrough
+      case 1:
+        boolean add_number_row = prefs.getBoolean("number_row", false);
+        e.putString("number_row", add_number_row ? "no_symbols" : "no_number_row");
+        // Fallthrough
+      case 2:
+        if (!prefs.contains("number_entry_layout")) {
+          e.putString("number_entry_layout", prefs.getBoolean("pin_entry_enabled", true) ? "pin" : "number");
+        }
+        // Fallthrough
+      case 3:
+        e.putString("change_method_key_replacement",
+            prefs.getBoolean("switch_input_immediate", false) ? "prev" : "picker");
+        // Fallthrough
+      case 4:
+      default: break;
+    }
+    e.apply();
+  }
+
+  private static LayoutsPreference.Layout migrate_layout(String name)
+  {
+    if (name == null || name.equals("system"))
+      return new LayoutsPreference.SystemLayout();
+    return new LayoutsPreference.NamedLayout(name);
+  }
+}
+
+========== CURRENT: Gesture.java ==========
+package juloo.keyboard2;
+
+public final class Gesture
+{
+  /** The pointer direction that caused the last state change.
+      Integer from 0 to 15. */
+  int current_dir;
+
+  State state;
+  private final int circle_sensitivity;
+
+  public Gesture(int starting_direction)
+  {
+    this(starting_direction, 2);
+  }
+
+  public Gesture(int starting_direction, int circle_sensitivity)
+  {
+    current_dir = starting_direction;
+    state = State.Swiped;
+    this.circle_sensitivity = Math.max(1, circle_sensitivity);
+  }
+
+  enum State
+  {
+    Swiped,
+    Rotating_clockwise,
+    Rotating_anticlockwise,
+    Ended_swipe,
+    Ended_center,
+    Ended_clockwise,
+    Ended_anticlockwise
+  }
+
+  public enum Name
+  {
+    None,
+    Swipe,
+    Roundtrip,
+    Circle,
+    Anticircle
+  }
+
+  public Name get_gesture()
+  {
+    switch (state)
+    {
+      case Swiped: return Name.Swipe;
+      case Rotating_clockwise:
+      case Rotating_anticlockwise:
+      case Ended_clockwise:
+      case Ended_anticlockwise: return Name.None;
+      case Ended_swipe: return Name.Roundtrip;
+      case Ended_center:
+        switch (current_dir)
+        {
+          case 0: return Name.Circle;
+          case 1: return Name.Anticircle;
+        }
+    }
+    return Name.None;
+  }
+
+  public int current_direction()
+  {
+    return current_dir;
+  }
+
+  public boolean is_in_progress()
+  {
+    switch (state)
+    {
+      case Swiped:
+      case Rotating_clockwise:
+      case Rotating_anticlockwise:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /** The pointer moved back to the center region. */
+  public void moved_to_center()
+  {
+    switch (state)
+    {
+      case Swiped:
+        state = State.Ended_swipe;
+        break;
+      case Rotating_clockwise:
+        state = State.Ended_center;
+        current_dir = 0;
+        break;
+      case Rotating_anticlockwise:
+        state = State.Ended_center;
+        current_dir = 1;
+        break;
+    }
+  }
+
+  /** The pointer is no longer touching the screen. */
+  public void pointer_up()
+  {
+    switch (state)
+    {
+      case Swiped:
+        state = State.Ended_swipe;
+        break;
+      case Rotating_clockwise:
+        state = State.Ended_clockwise;
+        break;
+      case Rotating_anticlockwise:
+        state = State.Ended_anticlockwise;
+        break;
+    }
+  }
+
+  /** Returns [true] if the gesture changed state and [get_gesture] must be
+      reevaluated. */
+  public boolean changed_direction(int direction)
+  {
+    int d = dir_diff(current_dir, direction);
+    boolean clockwise = d > 0;
+    switch (state)
+    {
+      case Swiped:
+        if (Math.abs(d) < circle_sensitivity)
+          return false;
+        state = (clockwise) ?
+          State.Rotating_clockwise : State.Rotating_anticlockwise;
+        current_dir = direction;
+        return true;
+      case Rotating_clockwise:
+      case Rotating_anticlockwise:
+        if (d == 0)
+          return false;
+        if ((state == State.Rotating_clockwise) == clockwise)
+        {
+          current_dir = direction;
+          return false;
+        }
+        state = State.Ended_clockwise;
+        return true;
+    }
+    return false;
+  }
+
+  /** Signed difference between two directions, between -7 and 8. */
+  static int dir_diff(int d1, int d2)
+  {
+    final int n = 16;
+    return (d2 - d1 + n + n / 2) % n - n / 2;
+  }
+}
+
+========== UPSTREAM: Gesture.java ==========
+package juloo.keyboard2;
+
+public final class Gesture
+{
+  /** The pointer direction that caused the last state change.
+      Integer from 0 to 15 (included). */
+  int current_dir;
+
+  State state;
+
+  public Gesture(int starting_direction)
+  {
+    current_dir = starting_direction;
+    state = State.Swiped;
+  }
+
+  enum State
+  {
+    Cancelled,
+    Swiped,
+    Rotating_clockwise,
+    Rotating_anticlockwise,
+    Ended_swipe,
+    Ended_center,
+    Ended_clockwise,
+    Ended_anticlockwise
+  }
+
+  enum Name
+  {
+    None,
+    Swipe,
+    Roundtrip,
+    Circle,
+    Anticircle
+  }
+
+  /** Angle to travel before a rotation gesture starts. A threshold too low
+      would be too easy to reach while doing back and forth gestures, as the
+      quadrants are very small. In the same unit as [current_dir] */
+  static final int ROTATION_THRESHOLD = 2;
+
+  /** Return the currently recognized gesture. Return [null] if no gesture is
+      recognized. Might change everytime [changed_direction] return [true]. */
+  public Name get_gesture()
+  {
+    switch (state)
+    {
+      case Cancelled:
+        return Name.None;
+      case Swiped:
+      case Ended_swipe:
+        return Name.Swipe;
+      case Ended_center:
+        return Name.Roundtrip;
+      case Rotating_clockwise:
+      case Ended_clockwise:
+        return Name.Circle;
+      case Rotating_anticlockwise:
+      case Ended_anticlockwise:
+          return Name.Anticircle;
+    }
+    return Name.None; // Unreachable
+  }
+
+  public boolean is_in_progress()
+  {
+    switch (state)
+    {
+      case Swiped:
+      case Rotating_clockwise:
+      case Rotating_anticlockwise:
+        return true;
+    }
+    return false;
+  }
+
+  public int current_direction() { return current_dir; }
+
+  /** The pointer changed direction. Return [true] if the gesture changed
+      state and [get_gesture] return a different value. */
+  public boolean changed_direction(int direction)
+  {
+    int d = dir_diff(current_dir, direction);
+    boolean clockwise = d > 0;
+    switch (state)
+    {
+      case Swiped:
+        if (Math.abs(d) < Config.globalConfig().circle_sensitivity)
+          return false;
+        // Start a rotation
+        state = (clockwise) ?
+          State.Rotating_clockwise : State.Rotating_anticlockwise;
+        current_dir = direction;
+        return true;
+      // Check that rotation is not reversing
+      case Rotating_clockwise:
+      case Rotating_anticlockwise:
+        current_dir = direction;
+        if ((state == State.Rotating_clockwise) == clockwise)
+          return false;
+        state = State.Cancelled;
+        return true;
+    }
+    return false;
+  }
+
+  /** Return [true] if [get_gesture] will return a different value. */
+  public boolean moved_to_center()
+  {
+    switch (state)
+    {
+      case Swiped: state = State.Ended_center; return true;
+      case Rotating_clockwise: state = State.Ended_clockwise; return false;
+      case Rotating_anticlockwise: state = State.Ended_anticlockwise; return false;
+    }
+    return false;
+  }
+
+  /** Will not change the gesture state. */
+  public void pointer_up()
+  {
+    switch (state)
+    {
+      case Swiped: state = State.Ended_swipe; break;
+      case Rotating_clockwise: state = State.Ended_clockwise; break;
+      case Rotating_anticlockwise: state = State.Ended_anticlockwise; break;
+    }
+  }
+
+  static int dir_diff(int d1, int d2)
+  {
+    final int n = 16;
+    // Shortest-path in modulo arithmetic
+    if (d1 == d2)
+      return 0;
+    int left = (d1 - d2 + n) % n;
+    int right = (d2 - d1 + n) % n;
+    return (left < right) ? -left : right;
+  }
+}
+
+========== CURRENT: Keyboard2View.java ==========
+package juloo.keyboard2;
+
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.inputmethodservice.InputMethodService;
+import android.media.AudioManager;
+import android.os.Build.VERSION;
+import android.os.SystemClock;
+import android.util.AttributeSet;
+import android.util.DisplayMetrics;
+import android.util.SparseArray;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+public class Keyboard2View extends View
+  implements View.OnTouchListener, Pointers.IPointerEventHandler
+{
+  private KeyboardData _keyboard;
+
+  /** The key holding the shift key is used to set shift state from
+      autocapitalisation. */
+  private KeyboardData.Key _shift_key;
+
+  /** Used to add fake pointers. */
+  private KeyboardData.Key _compose_key;
+
+  private Pointers _pointers;
+
+  private Pointers.Modifiers _mods;
+
+  private Config _config;
+
+  private float _keyWidth;
+  private float _mainLabelSize;
+  private float _subLabelSize;
+  private float _marginRight;
+  private float _marginLeft;
+  private float _marginBottom;
+  private int _insets_left = 0;
+  private int _insets_right = 0;
+  private int _insets_bottom = 0;
+
+  private Theme _theme;
+  private Theme.Computed _tc;
+
+  // Touch visual feedback & swipe trails (from Termux Launcher)
+  private final Paint _trailPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private final Paint _fxFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private final Paint _fxStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private final Paint _fxHaloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private final SparseArray<Trail> _trails = new SparseArray<Trail>();
+  private final SparseArray<TouchFx> _touchFx = new SparseArray<TouchFx>();
+  private final ArrayList<TouchFx> _releasedTouchFx = new ArrayList<TouchFx>();
+
+  private static final long PRESS_RAMP_MS = 60L;
+  private static final long RELEASE_FADE_MS = 150L;
+
+  private final RectF _tmpRect = new RectF();
+
+  enum Vertical
+  {
+    TOP,
+    CENTER,
+    BOTTOM
+  }
+
+  public Keyboard2View(Context context, AttributeSet attrs)
+  {
+    super(context, attrs);
+    _theme = new Theme(getContext(), attrs);
+    _config = Config.globalConfig();
+    _pointers = new Pointers(this, _config);
+    initFxPaints();
+    refresh_navigation_bar(context);
+    setOnTouchListener(this);
+    int layout_id = (attrs == null) ? 0 :
+      attrs.getAttributeResourceValue(null, "layout", 0);
+    if (layout_id == 0)
+      reset();
+    else
+      setKeyboard(KeyboardData.load(getResources(), layout_id));
+  }
+
+  private void initFxPaints()
+  {
+    _trailPaint.setStyle(Paint.Style.STROKE);
+    _trailPaint.setStrokeCap(Paint.Cap.ROUND);
+    _trailPaint.setColor(_theme.pressedColor);
+    if (_config != null)
+      _trailPaint.setStrokeWidth(_config.swipeTrailWidthPx);
+    _fxFillPaint.setStyle(Paint.Style.FILL);
+    _fxFillPaint.setColor(_theme.pressedColor);
+    _fxStrokePaint.setStyle(Paint.Style.STROKE);
+    _fxStrokePaint.setStrokeCap(Paint.Cap.ROUND);
+    _fxStrokePaint.setColor(_theme.pressedColor);
+    _fxHaloPaint.setStyle(Paint.Style.STROKE);
+    _fxHaloPaint.setStrokeCap(Paint.Cap.ROUND);
+    _fxHaloPaint.setColor(_theme.pressedColor);
+  }
+
+  private Window getParentWindow(Context context)
+  {
+    if (context instanceof InputMethodService)
+      return ((InputMethodService)context).getWindow().getWindow();
+    if (context instanceof ContextWrapper)
+      return getParentWindow(((ContextWrapper)context).getBaseContext());
+    return null;
+  }
+
+  public void refresh_navigation_bar(Context context)
+  {
+    if (VERSION.SDK_INT < 21)
+      return;
+    Window w = getParentWindow(context);
+    if (w == null)
+      return;
+    w.setNavigationBarColor(_theme.colorNavBar);
+    if (VERSION.SDK_INT < 26)
+      return;
+    int uiFlags = getSystemUiVisibility();
+    if (_theme.isLightNavBar)
+      uiFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+    else
+      uiFlags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+    setSystemUiVisibility(uiFlags);
+  }
+
+  public void setKeyboard(KeyboardData kw)
+  {
+    _keyboard = kw;
+    _shift_key = _keyboard.findKeyWithValue(KeyValue.SHIFT);
+    _compose_key = _keyboard.findKeyWithValue(KeyValue.COMPOSE);
+    KeyModifier.set_modmap(_keyboard.modmap);
+    reset();
+  }
+
+  public void reset()
+  {
+    _mods = Pointers.Modifiers.EMPTY;
+    _pointers.clear();
+    _trails.clear();
+    _touchFx.clear();
+    _releasedTouchFx.clear();
+    requestLayout();
+    invalidate();
+  }
+
+  void set_fake_ptr_latched(KeyboardData.Key key, KeyValue kv, boolean latched,
+      boolean lock)
+  {
+    if (_keyboard == null || key == null)
+      return;
+    _pointers.set_fake_pointer_state(key, kv, latched, lock);
+  }
+
+  /** Called by auto-capitalisation. */
+  public void set_shift_state(boolean latched, boolean lock)
+  {
+    set_fake_ptr_latched(_shift_key, KeyValue.SHIFT, latched, lock);
+  }
+
+  /** Called from [KeyEventHandler]. */
+  public void set_compose_pending(boolean pending)
+  {
+    set_fake_ptr_latched(_compose_key, KeyValue.COMPOSE, pending, false);
+  }
+
+  /** Called from [Keyboard2.onUpdateSelection]. */
+  public void set_selection_state(boolean selection_state)
+  {
+    if (_config.editor_config.selection_mode_enabled)
+      set_fake_ptr_latched(KeyboardData.Key.EMPTY,
+          KeyValue.SELECTION_MODE, selection_state, true);
+  }
+
+  public KeyValue modifyKey(KeyValue k, Pointers.Modifiers mods)
+  {
+    return KeyModifier.modify(k, mods);
+  }
+
+  public void onPointerDown(KeyValue k, boolean isSwipe)
+  {
+    updateFlags();
+    _config.handler.key_down(k, isSwipe);
+    invalidate();
+    vibrate();
+    playKeySound(k);
+  }
+
+  private void playKeySound(KeyValue k)
+  {
+    if (_config == null || !_config.keySoundEnabled)
+      return;
+    AudioManager audioManager =
+      (AudioManager)getContext().getSystemService(Context.AUDIO_SERVICE);
+    if (audioManager == null)
+      return;
+    int effect = AudioManager.FX_KEYPRESS_STANDARD;
+    if (k != null)
+    {
+      switch (k.getKind())
+      {
+        case Keyevent:
+          switch (k.getKeyevent())
+          {
+            case KeyEvent.KEYCODE_DEL:
+            case KeyEvent.KEYCODE_FORWARD_DEL:
+              effect = AudioManager.FX_KEYPRESS_DELETE;
+              break;
+            case KeyEvent.KEYCODE_ENTER:
+              effect = AudioManager.FX_KEYPRESS_RETURN;
+              break;
+            case KeyEvent.KEYCODE_SPACE:
+              effect = AudioManager.FX_KEYPRESS_SPACEBAR;
+              break;
+          }
+          break;
+        case Char:
+          if (k.getChar() == ' ')
+            effect = AudioManager.FX_KEYPRESS_SPACEBAR;
+          break;
+        default:
+          break;
+      }
+    }
+    audioManager.playSoundEffect(effect, -1f);
+  }
+
+  public void onPointerUp(KeyValue k, Pointers.Modifiers mods)
+  {
+    _config.handler.key_up(k, mods);
+    updateFlags();
+    invalidate();
+  }
+
+  public void onPointerHold(KeyValue k, Pointers.Modifiers mods,
+      VibratorCompat.Mode vibration_mode)
+  {
+    _config.handler.key_up(k, mods);
+    updateFlags();
+    VibratorCompat.vibrate(this, _config, vibration_mode);
+  }
+
+  public void onPointerFlagsChanged(boolean shouldVibrate)
+  {
+    updateFlags();
+    invalidate();
+    if (shouldVibrate)
+      vibrate();
+  }
+
+  private void updateFlags()
+  {
+    _mods = _pointers.getModifiers();
+    _config.handler.mods_changed(_mods);
+  }
+
+  @Override
+  public boolean onTouch(View v, MotionEvent event)
+  {
+    int p;
+    switch (event.getActionMasked())
+    {
+      case MotionEvent.ACTION_UP:
+      case MotionEvent.ACTION_POINTER_UP:
+        p = event.getActionIndex();
+        int upId = event.getPointerId(p);
+        finishTouchFx(upId);
+        _pointers.onTouchUp(upId);
+        _trails.remove(upId);
+        break;
+      case MotionEvent.ACTION_DOWN:
+      case MotionEvent.ACTION_POINTER_DOWN:
+        p = event.getActionIndex();
+        int downId = event.getPointerId(p);
+        float tx = event.getX(p);
+        float ty = event.getY(p);
+        KeyboardData.Key key = getKeyAtPosition(tx, ty);
+        if (key != null)
+        {
+          startTouchFx(downId, key, tx, ty);
+          _pointers.onTouchDown(tx, ty, downId, key);
+          if (_config != null && _config.swipeTrailEnabled)
+            _trails.put(downId, new Trail(tx, ty));
+        }
+        break;
+      case MotionEvent.ACTION_MOVE:
+        for (p = 0; p < event.getPointerCount(); p++)
+        {
+          int moveId = event.getPointerId(p);
+          float mx = event.getX(p);
+          float my = event.getY(p);
+          _pointers.onTouchMove(mx, my, moveId);
+          updateTouchFx(moveId, mx, my);
+          Trail trail = _trails.get(moveId);
+          if (trail != null)
+            trail.update(mx, my);
+        }
+        break;
+      case MotionEvent.ACTION_CANCEL:
+        finishAllTouchFx();
+        _pointers.onTouchCancel();
+        _trails.clear();
+        break;
+      default:
+        return false;
+    }
+    postInvalidateOnAnimation();
+    return true;
+  }
+
+  private void startTouchFx(int pointerId, KeyboardData.Key key, float x, float y)
+  {
+    TouchFx previous = _touchFx.get(pointerId);
+    if (previous != null)
+      releaseTouchFx(previous, SystemClock.uptimeMillis());
+    _touchFx.put(pointerId, new TouchFx(key, x, y, SystemClock.uptimeMillis()));
+  }
+
+  private void updateTouchFx(int pointerId, float x, float y)
+  {
+    TouchFx fx = _touchFx.get(pointerId);
+    if (fx != null)
+      fx.update(x, y, _config.swipe_dist_px);
+  }
+
+  private void finishTouchFx(int pointerId)
+  {
+    TouchFx fx = _touchFx.get(pointerId);
+    if (fx == null)
+      return;
+    _touchFx.remove(pointerId);
+    releaseTouchFx(fx, SystemClock.uptimeMillis());
+  }
+
+  private void finishAllTouchFx()
+  {
+    long now = SystemClock.uptimeMillis();
+    for (int i = 0; i < _touchFx.size(); i++)
+      releaseTouchFx(_touchFx.valueAt(i), now);
+    _touchFx.clear();
+  }
+
+  private void releaseTouchFx(TouchFx fx, long now)
+  {
+    fx.releasedAt = now;
+    _releasedTouchFx.add(fx);
+  }
+
+  private KeyboardData.Row getRowAtPosition(float ty)
+  {
+    float y = _config.marginTop;
+    if (ty < y)
+      return null;
+    for (KeyboardData.Row row : _keyboard.rows)
+    {
+      y += (row.shift + row.height) * _tc.row_height;
+      if (ty < y)
+        return row;
+    }
+    return null;
+  }
+
+  private KeyboardData.Key getKeyAtPosition(float tx, float ty)
+  {
+    KeyboardData.Row row = getRowAtPosition(ty);
+    float x = _marginLeft;
+    if (row == null || tx < x)
+      return null;
+    for (KeyboardData.Key key : row.keys)
+    {
+      float xLeft = x + key.shift * _keyWidth;
+      float xRight = xLeft + key.width * _keyWidth;
+      if (tx < xLeft)
+        return null;
+      if (tx < xRight)
+        return key;
+      x = xRight;
+    }
+    return null;
+  }
+
+  private void vibrate()
+  {
+    VibratorCompat.vibrate(this, _config, VibratorCompat.Mode.TAP);
+  }
+
+  @Override
+  public void onMeasure(int wSpec, int hSpec)
+  {
+    DisplayMetrics dm = getContext().getResources().getDisplayMetrics();
+    int width = dm.widthPixels;
+    _marginLeft = Math.max(_config.horizontal_margin, _insets_left);
+    _marginRight = Math.max(_config.horizontal_margin, _insets_right);
+    _marginBottom = _config.margin_bottom + _insets_bottom;
+    _keyWidth = (width - _marginLeft - _marginRight) / _keyboard.keysWidth;
+    _tc = new Theme.Computed(_theme, _config, _keyWidth, _keyboard);
+    float labelBaseSize = Math.min(
+        _tc.row_height - _tc.vertical_margin,
+        (width / 10 - _tc.horizontal_margin) * 3 / 2
+        ) * _config.characterSize;
+    _mainLabelSize = labelBaseSize * _config.labelTextSize;
+    _subLabelSize = labelBaseSize * _config.sublabelTextSize;
+    int height =
+      (int)(_tc.row_height * _keyboard.keysHeight
+          + _config.marginTop + _marginBottom);
+    setMeasuredDimension(width, height);
+  }
+
+  Rect _cached_exclusion_rect = new Rect();
+  List<Rect> _cached_exclusion_rects = Arrays.asList(_cached_exclusion_rect);
+
+  @Override
+  public void onLayout(boolean changed, int left, int top, int right, int bottom)
+  {
+    if (!changed)
+      return;
+    if (VERSION.SDK_INT == 29)
+    {
+      _cached_exclusion_rect.set(
+          left + (int)_marginLeft,
+          top + (int)_config.marginTop,
+          right - (int)_marginRight,
+          bottom - (int)_marginBottom);
+      setSystemGestureExclusionRects(_cached_exclusion_rects);
+    }
+  }
+
+  @Override
+  public WindowInsets onApplyWindowInsets(WindowInsets wi)
+  {
+    if (VERSION.SDK_INT < 35)
+      return wi;
+    int insets_types =
+      WindowInsets.Type.systemBars()
+      | WindowInsets.Type.displayCutout();
+    Insets insets = wi.getInsets(insets_types);
+    _insets_left = insets.left;
+    _insets_right = insets.right;
+    _insets_bottom = insets.bottom;
+    return WindowInsets.CONSUMED;
+  }
+
+  /** Horizontal and vertical position of the 9 indexes. */
+  static final Paint.Align[] LABEL_POSITION_H = new Paint.Align[]{
+    Paint.Align.CENTER, Paint.Align.LEFT, Paint.Align.RIGHT, Paint.Align.LEFT,
+    Paint.Align.RIGHT, Paint.Align.LEFT, Paint.Align.RIGHT,
+    Paint.Align.CENTER, Paint.Align.CENTER
+  };
+
+  static final Vertical[] LABEL_POSITION_V = new Vertical[]{
+    Vertical.CENTER, Vertical.TOP, Vertical.TOP, Vertical.BOTTOM,
+    Vertical.BOTTOM, Vertical.CENTER, Vertical.CENTER, Vertical.TOP,
+    Vertical.BOTTOM
+  };
+
+  private static boolean isEnterKey(KeyboardData.Key k)
+  {
+    KeyValue v = k.keys[0];
+    return v != null && v.getKind() == KeyValue.Kind.Keyevent
+        && v.getKeyevent() == KeyEvent.KEYCODE_ENTER;
+  }
+
+  private Theme.Computed.Key paintFor(KeyboardData.Key k)
+  {
+    switch (k.role)
+    {
+      case Action:
+        return isEnterKey(k) ? _tc.key_action : _tc.key_function;
+      case Space_bar:
+        return _tc.key_space_bar;
+      case Suggestion:
+        return _tc.key_suggestion;
+      default:
+        break;
+    }
+    KeyValue v = k.keys[0];
+    if (v == null)
+      return _tc.key;
+    switch (v.getKind())
+    {
+      case Keyevent:
+        switch (v.getKeyevent())
+        {
+          case KeyEvent.KEYCODE_ENTER:
+            return _tc.key_action;
+          case KeyEvent.KEYCODE_ESCAPE:
+          case KeyEvent.KEYCODE_TAB:
+          case KeyEvent.KEYCODE_DEL:
+          case KeyEvent.KEYCODE_FORWARD_DEL:
+          case KeyEvent.KEYCODE_DPAD_UP:
+          case KeyEvent.KEYCODE_DPAD_DOWN:
+          case KeyEvent.KEYCODE_DPAD_LEFT:
+          case KeyEvent.KEYCODE_DPAD_RIGHT:
+          case KeyEvent.KEYCODE_MOVE_HOME:
+          case KeyEvent.KEYCODE_MOVE_END:
+          case KeyEvent.KEYCODE_PAGE_UP:
+          case KeyEvent.KEYCODE_PAGE_DOWN:
+          case KeyEvent.KEYCODE_INSERT:
+            return _tc.key_function;
+          default:
+            return _tc.key;
+        }
+      case Modifier:
+      case Event:
+        return _tc.key_function;
+      case Editing:
+        return v.getEditing() == KeyValue.Editing.SPACE_BAR
+            ? _tc.key_space_bar : _tc.key_function;
+      default:
+        return _tc.key;
+    }
+  }
+
+  @Override
+  protected void onDraw(Canvas canvas)
+  {
+    if (_tc == null || _keyboard == null)
+      return;
+
+    if (_tc.keyboard_background_paint != null)
+    {
+      canvas.drawRect(0, 0, getWidth(), getHeight(), _tc.keyboard_background_paint);
+    }
+
+    long now = SystemClock.uptimeMillis();
+    pruneReleasedTouchFx(now);
+    boolean animateNextFrame = false;
+
+    float y = _tc.margin_top;
+    for (KeyboardData.Row row : _keyboard.rows)
+    {
+      y += row.shift * _tc.row_height;
+      float x = _marginLeft + _tc.margin_left;
+      float keyH = row.height * _tc.row_height - _tc.vertical_margin;
+      for (KeyboardData.Key k : row.keys)
+      {
+        x += k.shift * _keyWidth;
+        float keyW = _keyWidth * k.width - _tc.horizontal_margin;
+        boolean isKeyDown = _pointers.isKeyDown(k);
+        TouchFx touchFx = findTouchFx(k);
+        float fxStrength = touchFx == null ? 0f : touchFx.strength(now);
+
+        int keySave = canvas.save();
+        if (touchFx != null && !touchFx.swiped && fxStrength > 0f)
+        {
+          float scale = 1f - 0.035f * fxStrength;
+          canvas.scale(scale, scale, x + keyW / 2f, y + keyH / 2f);
+        }
+
+        Theme.Computed.Key tc_key = isKeyDown ? _tc.key_activated : paintFor(k);
+        drawKeyFrame(canvas, x, y, keyW, keyH, tc_key);
+
+        if (touchFx != null && fxStrength > 0f)
+          drawTouchFx(canvas, touchFx, x, y, keyW, keyH, tc_key, fxStrength);
+
+        if (k.keys[0] != null)
+          drawLabel(canvas, k.keys[0], keyW / 2f + x, y, keyH, isKeyDown, tc_key);
+        for (int i = 1; i < 9; i++)
+        {
+          if (k.keys[i] != null)
+            drawSubLabel(canvas, k.keys[i], x, y, keyW, keyH, i, isKeyDown, tc_key);
+        }
+        drawIndication(canvas, k, x, y, keyW, keyH, _tc);
+
+        canvas.restoreToCount(keySave);
+        if (touchFx != null && touchFx.needsFrame(now))
+          animateNextFrame = true;
+
+        x += _keyWidth * k.width;
+      }
+      y += row.height * _tc.row_height;
+    }
+
+    if (_config != null && _config.swipeTrailEnabled)
+    {
+      _trailPaint.setColor(_theme.pressedColor);
+      _trailPaint.setStrokeWidth(_config.swipeTrailWidthPx);
+      for (int i = 0; i < _trails.size(); i++)
+      {
+        Trail trail = _trails.valueAt(i);
+        _fxHaloPaint.setStrokeWidth(Math.max(_config.swipeTrailWidthPx * 3.2f, 4f));
+        _fxHaloPaint.setColor(withAlpha(_theme.pressedColor, 42));
+        canvas.drawLine(trail.startX, trail.startY, trail.endX, trail.endY, _fxHaloPaint);
+        canvas.drawLine(trail.startX, trail.startY, trail.endX, trail.endY, _trailPaint);
+      }
+    }
+
+    if (animateNextFrame || !_releasedTouchFx.isEmpty())
+      postInvalidateOnAnimation();
+  }
+
+  private void pruneReleasedTouchFx(long now)
+  {
+    for (int i = _releasedTouchFx.size() - 1; i >= 0; i--)
+      if (now - _releasedTouchFx.get(i).releasedAt >= RELEASE_FADE_MS)
+        _releasedTouchFx.remove(i);
+  }
+
+  private TouchFx findTouchFx(KeyboardData.Key key)
+  {
+    for (int i = _touchFx.size() - 1; i >= 0; i--)
+      if (_touchFx.valueAt(i).key == key)
+        return _touchFx.valueAt(i);
+    for (int i = _releasedTouchFx.size() - 1; i >= 0; i--)
+      if (_releasedTouchFx.get(i).key == key)
+        return _releasedTouchFx.get(i);
+    return null;
+  }
+
+  private void drawTouchFx(Canvas canvas, TouchFx fx, float x, float y,
+      float keyW, float keyH, Theme.Computed.Key keyTheme, float strength)
+  {
+    float radius = keyTheme.border_radius;
+    if (!fx.swiped)
+    {
+      float chipInset = keyTheme.border_width * 0.5f;
+      _tmpRect.set(x + chipInset, y + chipInset,
+          x + keyW - chipInset, y + keyH - chipInset);
+      float chipRadius = Math.max(0f, radius - chipInset);
+      _fxFillPaint.setColor(withAlpha(_theme.pressedColor, Math.round(28f * strength)));
+      canvas.drawRoundRect(_tmpRect, chipRadius, chipRadius, _fxFillPaint);
+      _fxFillPaint.setColor(withAlpha(Color.WHITE, Math.round(12f * strength)));
+      canvas.drawRoundRect(_tmpRect, chipRadius, chipRadius, _fxFillPaint);
+      return;
+    }
+
+    float cx = x + keyW / 2f;
+    float cy = y + keyH / 2f;
+    if (fx.isRotating())
+    {
+      float ringRadius = Math.min(keyW, keyH) * 0.31f;
+      _tmpRect.set(cx - ringRadius, cy - ringRadius, cx + ringRadius, cy + ringRadius);
+      float sweep = (float)Math.toDegrees(fx.angularTravel);
+      sweep = Math.max(-330f, Math.min(330f, sweep));
+      _fxHaloPaint.setStrokeWidth(Math.max(5f, ringRadius * 0.24f));
+      _fxHaloPaint.setColor(withAlpha(_theme.pressedColor, Math.round(38f * strength)));
+      canvas.drawArc(_tmpRect, (float)Math.toDegrees(fx.firstAngle), sweep, false, _fxHaloPaint);
+      _fxStrokePaint.setStrokeWidth(Math.max(1.8f, ringRadius * 0.075f));
+      _fxStrokePaint.setColor(withAlpha(_theme.pressedColor, Math.round(205f * strength)));
+      canvas.drawArc(_tmpRect, (float)Math.toDegrees(fx.firstAngle), sweep, false, _fxStrokePaint);
+      return;
+    }
+
+    float dx = fx.x - fx.downX;
+    float dy = fx.y - fx.downY;
+    float scale = Math.max(Math.abs(dx) / Math.max(1f, keyW * 0.40f),
+        Math.abs(dy) / Math.max(1f, keyH * 0.38f));
+    if (scale < 1f) scale = 1f;
+    float ex = cx + dx / scale;
+    float ey = cy + dy / scale;
+    _fxHaloPaint.setStrokeWidth(Math.max(5f, Math.min(keyW, keyH) * 0.17f));
+    _fxHaloPaint.setColor(withAlpha(_theme.pressedColor, Math.round(44f * strength)));
+    canvas.drawLine(cx, cy, ex, ey, _fxHaloPaint);
+    _fxStrokePaint.setStrokeWidth(Math.max(1.8f, Math.min(keyW, keyH) * 0.045f));
+    _fxStrokePaint.setColor(withAlpha(_theme.pressedColor, Math.round(220f * strength)));
+    canvas.drawLine(cx, cy, ex, ey, _fxStrokePaint);
+    _fxFillPaint.setColor(withAlpha(_theme.pressedColor, Math.round(190f * strength)));
+    canvas.drawCircle(ex, ey, Math.max(2.2f, Math.min(keyW, keyH) * 0.055f), _fxFillPaint);
+  }
+
+  private static int withAlpha(int color, int alpha)
+  {
+    return Color.argb(Math.max(0, Math.min(255, alpha)),
+        Color.red(color), Color.green(color), Color.blue(color));
+  }
+
+  @Override
+  public void onDetachedFromWindow()
+  {
+    _trails.clear();
+    _touchFx.clear();
+    _releasedTouchFx.clear();
+    super.onDetachedFromWindow();
+  }
+
+  /** Draw borders and background of the key. */
+  void drawKeyFrame(Canvas canvas, float x, float y, float keyW, float keyH,
+      Theme.Computed.Key tc)
+  {
+    float r = tc.border_radius;
+    float w = tc.border_width;
+    float padding = w / 2.f;
+    _tmpRect.set(x + padding, y + padding, x + keyW - padding, y + keyH - padding);
+    tc.positionGradient(y, keyH);
+    canvas.drawRoundRect(_tmpRect, r, r, tc.bg_paint);
+    if (w > 0.f)
+    {
+      if (tc.border_uniform)
+      {
+        canvas.drawRoundRect(_tmpRect, r, r, tc.border_left_paint);
+        return;
+      }
+      float overlap = r - r * 0.85f + w; // sin(45°)
+      drawBorder(canvas, x, y, x + overlap, y + keyH, tc.border_left_paint, tc);
+      drawBorder(canvas, x + keyW - overlap, y, x + keyW, y + keyH, tc.border_right_paint, tc);
+      drawBorder(canvas, x, y, x + keyW, y + overlap, tc.border_top_paint, tc);
+      drawBorder(canvas, x, y + keyH - overlap, x + keyW, y + keyH, tc.border_bottom_paint, tc);
+    }
+  }
+
+  void drawBorder(Canvas canvas, float clipl, float clipt, float clipr,
+      float clipb, Paint paint, Theme.Computed.Key tc)
+  {
+    float r = tc.border_radius;
+    canvas.save();
+    canvas.clipRect(clipl, clipt, clipr, clipb);
+    canvas.drawRoundRect(_tmpRect, r, r, paint);
+    canvas.restore();
+  }
+
+  private int labelColor(KeyValue k, boolean isKeyDown, boolean sublabel,
+      Theme.Computed.Key tc)
+  {
+    if (isKeyDown)
+    {
+      int flags = _pointers.getKeyFlags(k);
+      if (flags != -1)
+      {
+        if ((flags & Pointers.FLAG_P_LOCKED) != 0)
+          return _theme.lockedColor;
+        return _theme.activatedColor;
+      }
+      return _theme.pressedColor;
+    }
+    if (k.hasFlagsAny(KeyValue.FLAG_SECONDARY | KeyValue.FLAG_GREYED))
+    {
+      if (k.hasFlagsAny(KeyValue.FLAG_GREYED))
+        return tc.greyedLabelColor;
+      return tc.secondaryLabelColor;
+    }
+    return sublabel ? tc.subLabelColor : tc.labelColor;
+  }
+
+  private KeyValue shiftedKeyeventLabel(KeyValue kv)
+  {
+    if (kv.getKind() != KeyValue.Kind.Keyevent
+        || _mods == null || !_mods.has(KeyValue.Modifier.SHIFT))
+      return kv;
+    String symbol = kv.getString();
+    if (symbol.length() != 1)
+      return kv;
+    char c = symbol.charAt(0);
+    char upper = Character.toUpperCase(c);
+    return (upper == c) ? kv : kv.withSymbol(String.valueOf(upper));
+  }
+
+  private void drawLabel(Canvas canvas, KeyValue kv, float x, float y,
+      float keyH, boolean isKeyDown, Theme.Computed.Key tc)
+  {
+    kv = modifyKey(kv, _mods);
+    if (kv == null)
+      return;
+    kv = shiftedKeyeventLabel(kv);
+    float textSize = scaleTextSize(kv, true);
+    String label = kv.getString();
+    Paint p = tc.label_paint(kv.hasFlagsAny(KeyValue.FLAG_KEY_FONT), label,
+        labelColor(kv, isKeyDown, false, tc), textSize);
+    canvas.drawText(label, x, (keyH - p.ascent() - p.descent()) / 2f + y, p);
+  }
+
+  private void drawSubLabel(Canvas canvas, KeyValue kv, float x, float y,
+      float keyW, float keyH, int sub_index, boolean isKeyDown,
+      Theme.Computed.Key tc)
+  {
+    Paint.Align a = LABEL_POSITION_H[sub_index];
+    Vertical v = LABEL_POSITION_V[sub_index];
+    kv = modifyKey(kv, _mods);
+    if (kv == null)
+      return;
+    kv = shiftedKeyeventLabel(kv);
+    float textSize = scaleTextSize(kv, false);
+    String label = kv.getString();
+    Paint p = tc.sublabel_paint(kv.hasFlagsAny(KeyValue.FLAG_KEY_FONT), label,
+        labelColor(kv, isKeyDown, true, tc), textSize, a);
+    float subPadding = _config.keyPadding;
+    if (a != Paint.Align.CENTER && v != Vertical.CENTER)
+      subPadding += tc.border_radius * 0.3f;
+    if (v == Vertical.CENTER)
+      y += (keyH - p.ascent() - p.descent()) / 2f;
+    else
+      y += (v == Vertical.TOP) ? subPadding - p.ascent() : keyH - subPadding - p.descent();
+    if (a == Paint.Align.CENTER)
+      x += keyW / 2f;
+    else
+      x += (a == Paint.Align.LEFT) ? subPadding : keyW - subPadding;
+    int label_len = label.length();
+    if (label_len > 3 && kv.getKind() == KeyValue.Kind.String)
+      label_len = 3;
+    canvas.drawText(label, 0, label_len, x, y, p);
+  }
+
+  private void drawIndication(Canvas canvas, KeyboardData.Key k, float x,
+      float y, float keyW, float keyH, Theme.Computed tc)
+  {
+    if (k.indication == null || k.indication.equals(""))
+      return;
+    Paint p = tc.indication_paint;
+    p.setTextSize(_subLabelSize);
+    canvas.drawText(k.indication, 0, k.indication.length(),
+        x + keyW / 2f, (keyH - p.ascent() - p.descent()) * 4 / 5 + y, p);
+  }
+
+  private float scaleTextSize(KeyValue k, boolean main_label)
+  {
+    float smaller_font = k.hasFlagsAny(KeyValue.FLAG_SMALLER_FONT) ? 0.75f : 1.f;
+    float label_size = main_label ? _mainLabelSize : _subLabelSize;
+    return label_size * smaller_font;
+  }
+
+  private static final class Trail
+  {
+    final float startX;
+    final float startY;
+    float endX;
+    float endY;
+
+    Trail(float x, float y)
+    {
+      startX = endX = x;
+      startY = endY = y;
+    }
+
+    void update(float x, float y)
+    {
+      endX = x;
+      endY = y;
+    }
+  }
+
+  private static final class TouchFx
+  {
+    final KeyboardData.Key key;
+    final float downX;
+    final float downY;
+    final long downAt;
+    float x;
+    float y;
+    boolean swiped;
+    double firstAngle = Double.NaN;
+    double lastAngle = Double.NaN;
+    double angularTravel;
+    long releasedAt = -1L;
+
+    TouchFx(KeyboardData.Key key, float x, float y, long downAt)
+    {
+      this.key = key;
+      downX = x;
+      downY = y;
+      this.x = x;
+      this.y = y;
+      this.downAt = downAt;
+    }
+
+    void update(float x, float y, float swipeDistance)
+    {
+      this.x = x;
+      this.y = y;
+      float dx = x - downX;
+      float dy = y - downY;
+      float distance = (float)Math.hypot(dx, dy);
+      if (distance < swipeDistance * 0.72f)
+        return;
+      swiped = true;
+      double angle = Math.atan2(dy, dx);
+      if (Double.isNaN(firstAngle))
+        firstAngle = angle;
+      if (!Double.isNaN(lastAngle))
+      {
+        double delta = angle - lastAngle;
+        while (delta > Math.PI) delta -= Math.PI * 2.0;
+        while (delta < -Math.PI) delta += Math.PI * 2.0;
+        if (Math.abs(delta) < 1.25)
+          angularTravel += delta;
+      }
+      lastAngle = angle;
+    }
+
+    boolean isRotating()
+    {
+      return Math.abs(angularTravel) > 1.05;
+    }
+
+    float strength(long now)
+    {
+      float ramp = Math.min(1f, Math.max(0f, (now - downAt) / (float)PRESS_RAMP_MS));
+      if (releasedAt < 0L)
+        return ramp;
+      float fade = 1f - Math.min(1f,
+          Math.max(0f, (now - releasedAt) / (float)RELEASE_FADE_MS));
+      return ramp * fade;
+    }
+
+    boolean needsFrame(long now)
+    {
+      return (releasedAt < 0L && now - downAt < PRESS_RAMP_MS)
+          || (releasedAt >= 0L && now - releasedAt < RELEASE_FADE_MS);
+    }
+  }
+}
+
+========== UPSTREAM: Keyboard2View.java ==========
+package juloo.keyboard2;
+
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.graphics.Canvas;
+import android.graphics.Insets;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.inputmethodservice.InputMethodService;
+import android.os.Build.VERSION;
+import android.util.AttributeSet;
+import android.util.DisplayMetrics;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.view.WindowMetrics;
+import java.util.Arrays;
+import java.util.List;
+
+public class Keyboard2View extends View
+  implements View.OnTouchListener, Pointers.IPointerEventHandler
+{
+  private KeyboardData _keyboard;
+
+  /** The key holding the shift key is used to set shift state from
+      autocapitalisation. */
+  private KeyboardData.Key _shift_key;
+
+  /** Used to add fake pointers. */
+  private KeyboardData.Key _compose_key;
+
+  private Pointers _pointers;
+
+  private Pointers.Modifiers _mods;
+
+  private static int _currentWhat = 0;
+
+  private Config _config;
+
+  private float _keyWidth;
+  private float _mainLabelSize;
+  private float _subLabelSize;
+  private float _marginRight;
+  private float _marginLeft;
+  private float _marginBottom;
+  private int _insets_left = 0;
+  private int _insets_right = 0;
+  private int _insets_bottom = 0;
+
+  private Theme _theme;
+  private Theme.Computed _tc;
+
+  private static RectF _tmpRect = new RectF();
+
+  enum Vertical
+  {
+    TOP,
+    CENTER,
+    BOTTOM
+  }
+
+  public Keyboard2View(Context context, AttributeSet attrs)
+  {
+    super(context, attrs);
+    _theme = new Theme(getContext(), attrs);
+    _config = Config.globalConfig();
+    _pointers = new Pointers(this, _config);
+    refresh_navigation_bar(context);
+    setOnTouchListener(this);
+    int layout_id = (attrs == null) ? 0 :
+      attrs.getAttributeResourceValue(null, "layout", 0);
+    if (layout_id == 0)
+      reset();
+    else
+      setKeyboard(KeyboardData.load(getResources(), layout_id));
+  }
+
+  private Window getParentWindow(Context context)
+  {
+    if (context instanceof InputMethodService)
+      return ((InputMethodService)context).getWindow().getWindow();
+    if (context instanceof ContextWrapper)
+      return getParentWindow(((ContextWrapper)context).getBaseContext());
+    return null;
+  }
+
+  public void refresh_navigation_bar(Context context)
+  {
+    if (VERSION.SDK_INT < 21)
+      return;
+    // The intermediate Window is a [Dialog].
+    Window w = getParentWindow(context);
+    w.setNavigationBarColor(_theme.colorNavBar);
+    if (VERSION.SDK_INT < 26)
+      return;
+    int uiFlags = getSystemUiVisibility();
+    if (_theme.isLightNavBar)
+      uiFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+    else
+      uiFlags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+    setSystemUiVisibility(uiFlags);
+  }
+
+  public void setKeyboard(KeyboardData kw)
+  {
+    _keyboard = kw;
+    _shift_key = _keyboard.findKeyWithValue(KeyValue.SHIFT);
+    _compose_key = _keyboard.findKeyWithValue(KeyValue.COMPOSE);
+    KeyModifier.set_modmap(_keyboard.modmap);
+    reset();
+  }
+
+  public void reset()
+  {
+    _mods = Pointers.Modifiers.EMPTY;
+    _pointers.clear();
+    requestLayout();
+    invalidate();
+  }
+
+  void set_fake_ptr_latched(KeyboardData.Key key, KeyValue kv, boolean latched,
+      boolean lock)
+  {
+    if (_keyboard == null || key == null)
+      return;
+    _pointers.set_fake_pointer_state(key, kv, latched, lock);
+  }
+
+  /** Called by auto-capitalisation. */
+  public void set_shift_state(boolean latched, boolean lock)
+  {
+    set_fake_ptr_latched(_shift_key, KeyValue.SHIFT, latched, lock);
+  }
+
+  /** Called from [KeyEventHandler]. */
+  public void set_compose_pending(boolean pending)
+  {
+    set_fake_ptr_latched(_compose_key, KeyValue.COMPOSE, pending, false);
+  }
+
+  /** Called from [Keybard2.onUpdateSelection].  */
+  public void set_selection_state(boolean selection_state)
+  {
+    if (_config.editor_config.selection_mode_enabled)
+      set_fake_ptr_latched(KeyboardData.Key.EMPTY,
+          KeyValue.SELECTION_MODE, selection_state, true);
+  }
+
+  public KeyValue modifyKey(KeyValue k, Pointers.Modifiers mods)
+  {
+    return KeyModifier.modify(k, mods);
+  }
+
+  public void onPointerDown(KeyValue k, boolean isSwipe)
+  {
+    updateFlags();
+    _config.handler.key_down(k, isSwipe);
+    invalidate();
+    vibrate();
+  }
+
+  public void onPointerUp(KeyValue k, Pointers.Modifiers mods)
+  {
+    // [key_up] must be called before [updateFlags]. The latter might disable
+    // flags.
+    _config.handler.key_up(k, mods);
+    updateFlags();
+    invalidate();
+  }
+
+  public void onPointerHold(KeyValue k, Pointers.Modifiers mods,
+      VibratorCompat.Mode vibration_mode)
+  {
+    _config.handler.key_up(k, mods);
+    updateFlags();
+    VibratorCompat.vibrate(this, _config, vibration_mode);
+  }
+
+  public void onPointerFlagsChanged(boolean shouldVibrate)
+  {
+    updateFlags();
+    invalidate();
+    if (shouldVibrate)
+      vibrate();
+  }
+
+  private void updateFlags()
+  {
+    _mods = _pointers.getModifiers();
+    _config.handler.mods_changed(_mods);
+  }
+
+  @Override
+  public boolean onTouch(View v, MotionEvent event)
+  {
+    int p;
+    switch (event.getActionMasked())
+    {
+      case MotionEvent.ACTION_UP:
+      case MotionEvent.ACTION_POINTER_UP:
+        _pointers.onTouchUp(event.getPointerId(event.getActionIndex()));
+        break;
+      case MotionEvent.ACTION_DOWN:
+      case MotionEvent.ACTION_POINTER_DOWN:
+        p = event.getActionIndex();
+        float tx = event.getX(p);
+        float ty = event.getY(p);
+        KeyboardData.Key key = getKeyAtPosition(tx, ty);
+        if (key != null)
+          _pointers.onTouchDown(tx, ty, event.getPointerId(p), key);
+        break;
+      case MotionEvent.ACTION_MOVE:
+        for (p = 0; p < event.getPointerCount(); p++)
+          _pointers.onTouchMove(event.getX(p), event.getY(p), event.getPointerId(p));
+        break;
+      case MotionEvent.ACTION_CANCEL:
+        _pointers.onTouchCancel();
+        break;
+      default:
+        return (false);
+    }
+    return (true);
+  }
+
+  private KeyboardData.Row getRowAtPosition(float ty)
+  {
+    float y = _config.marginTop;
+    if (ty < y)
+      return null;
+    for (KeyboardData.Row row : _keyboard.rows)
+    {
+      y += (row.shift + row.height) * _tc.row_height;
+      if (ty < y)
+        return row;
+    }
+    return null;
+  }
+
+  private KeyboardData.Key getKeyAtPosition(float tx, float ty)
+  {
+    KeyboardData.Row row = getRowAtPosition(ty);
+    float x = _marginLeft;
+    if (row == null || tx < x)
+      return null;
+    for (KeyboardData.Key key : row.keys)
+    {
+      float xLeft = x + key.shift * _keyWidth;
+      float xRight = xLeft + key.width * _keyWidth;
+      if (tx < xLeft)
+        return null;
+      if (tx < xRight)
+        return key;
+      x = xRight;
+    }
+    return null;
+  }
+
+  private void vibrate()
+  {
+    VibratorCompat.vibrate(this, _config, VibratorCompat.Mode.TAP);
+  }
+
+  @Override
+  public void onMeasure(int wSpec, int hSpec)
+  {
+    DisplayMetrics dm = getContext().getResources().getDisplayMetrics();
+    int width = dm.widthPixels;
+    _marginLeft = Math.max(_config.horizontal_margin, _insets_left);
+    _marginRight = Math.max(_config.horizontal_margin, _insets_right);
+    _marginBottom = _config.margin_bottom + _insets_bottom;
+    _keyWidth = (width - _marginLeft - _marginRight) / _keyboard.keysWidth;
+    _tc = new Theme.Computed(_theme, _config, _keyWidth, _keyboard);
+    // Compute the size of labels based on the width or the height of keys. The
+    // margin around keys is taken into account. Keys normal aspect ratio is
+    // assumed to be 3/2 for a 10 columns layout. It's generally more, the
+    // width computation is useful when the keyboard is unusually high.
+    float labelBaseSize = Math.min(
+        _tc.row_height - _tc.vertical_margin,
+        (width / 10 - _tc.horizontal_margin) * 3/2
+        ) * _config.characterSize;
+    _mainLabelSize = labelBaseSize * _config.labelTextSize;
+    _subLabelSize = labelBaseSize * _config.sublabelTextSize;
+    int height =
+      (int)(_tc.row_height * _keyboard.keysHeight
+          + _config.marginTop + _marginBottom);
+    setMeasuredDimension(width, height);
+  }
+
+  Rect _cached_exclusion_rect = new Rect();
+  List<Rect> _cached_exclusion_rects = Arrays.asList(_cached_exclusion_rect);
+  @Override
+  public void onLayout(boolean changed, int left, int top, int right, int bottom)
+  {
+    if (!changed)
+      return;
+    // Since SDK 30, this is done automatically:
+    // https://android.googlesource.com/platform/frameworks/base/+/android11-release/core/java/android/inputmethodservice/InputMethodService.java#852
+    if (VERSION.SDK_INT == 29)
+    {
+      // Disable the back-gesture on the keyboard area
+      _cached_exclusion_rect.set(
+          left + (int)_marginLeft,
+          top + (int)_config.marginTop,
+          right - (int)_marginRight,
+          bottom - (int)_marginBottom);
+      setSystemGestureExclusionRects(_cached_exclusion_rects);
+    }
+  }
+
+  @Override
+  public WindowInsets onApplyWindowInsets(WindowInsets wi)
+  {
+    // LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS is set in [Keyboard2#updateSoftInputWindowLayoutParams] for SDK_INT >= 35.
+    if (VERSION.SDK_INT < 35)
+      return wi;
+    int insets_types =
+      WindowInsets.Type.systemBars()
+      | WindowInsets.Type.displayCutout();
+    Insets insets = wi.getInsets(insets_types);
+    _insets_left = insets.left;
+    _insets_right = insets.right;
+    _insets_bottom = insets.bottom;
+    return WindowInsets.CONSUMED;
+  }
+
+  /** Horizontal and vertical position of the 9 indexes. */
+  static final Paint.Align[] LABEL_POSITION_H = new Paint.Align[]{
+    Paint.Align.CENTER, Paint.Align.LEFT, Paint.Align.RIGHT, Paint.Align.LEFT,
+    Paint.Align.RIGHT, Paint.Align.LEFT, Paint.Align.RIGHT,
+    Paint.Align.CENTER, Paint.Align.CENTER
+  };
+
+  static final Vertical[] LABEL_POSITION_V = new Vertical[]{
+    Vertical.CENTER, Vertical.TOP, Vertical.TOP, Vertical.BOTTOM,
+    Vertical.BOTTOM, Vertical.CENTER, Vertical.CENTER, Vertical.TOP,
+    Vertical.BOTTOM
+  };
+
+  @Override
+  protected void onDraw(Canvas canvas)
+  {
+    if (_tc.keyboard_background_paint != null)
+    {
+      canvas.drawRect(
+              0,
+              0,
+              getWidth(),
+              getHeight(),
+              _tc.keyboard_background_paint);
+    }
+
+    float y = _tc.margin_top;
+    for (KeyboardData.Row row : _keyboard.rows)
+    {
+      y += row.shift * _tc.row_height;
+      float x = _marginLeft + _tc.margin_left;
+      float keyH = row.height * _tc.row_height - _tc.vertical_margin;
+      for (KeyboardData.Key k : row.keys)
+      {
+        x += k.shift * _keyWidth;
+        float keyW = _keyWidth * k.width - _tc.horizontal_margin;
+        boolean isKeyDown = _pointers.isKeyDown(k);
+        Theme.Computed.Key tc_key;
+        if (isKeyDown)
+          tc_key = _tc.key_activated;
+        else
+          switch (k.role)
+          {
+            case Action: tc_key = _tc.key_action; break;
+            case Space_bar: tc_key = _tc.key_space_bar; break;
+            case Suggestion: tc_key = _tc.key_suggestion; break;
+            default:
+            case Normal: tc_key = _tc.key; break;
+          }
+        drawKeyFrame(canvas, x, y, keyW, keyH, tc_key);
+        if (k.keys[0] != null)
+          drawLabel(canvas, k.keys[0], keyW / 2f + x, y, keyH, isKeyDown, tc_key);
+        for (int i = 1; i < 9; i++)
+        {
+          if (k.keys[i] != null)
+            drawSubLabel(canvas, k.keys[i], x, y, keyW, keyH, i, isKeyDown, tc_key);
+        }
+        drawIndication(canvas, k, x, y, keyW, keyH, _tc);
+        x += _keyWidth * k.width;
+      }
+      y += row.height * _tc.row_height;
+    }
+  }
+
+  @Override
+  public void onDetachedFromWindow()
+  {
+    super.onDetachedFromWindow();
+  }
+
+  /** Draw borders and background of the key. */
+  void drawKeyFrame(Canvas canvas, float x, float y, float keyW, float keyH,
+      Theme.Computed.Key tc)
+  {
+    float r = tc.border_radius;
+    float w = tc.border_width;
+    float padding = w / 2.f;
+    _tmpRect.set(x + padding, y + padding, x + keyW - padding, y + keyH - padding);
+    canvas.drawRoundRect(_tmpRect, r, r, tc.bg_paint);
+    if (w > 0.f)
+    {
+      float overlap = r - r * 0.85f + w; // sin(45°)
+      drawBorder(canvas, x, y, x + overlap, y + keyH, tc.border_left_paint, tc);
+      drawBorder(canvas, x + keyW - overlap, y, x + keyW, y + keyH, tc.border_right_paint, tc);
+      drawBorder(canvas, x, y, x + keyW, y + overlap, tc.border_top_paint, tc);
+      drawBorder(canvas, x, y + keyH - overlap, x + keyW, y + keyH, tc.border_bottom_paint, tc);
+    }
+  }
+
+  /** Clip to draw a border at a time. This allows to call [drawRoundRect]
+      several time with the same parameters but a different Paint. */
+  void drawBorder(Canvas canvas, float clipl, float clipt, float clipr,
+      float clipb, Paint paint, Theme.Computed.Key tc)
+  {
+    float r = tc.border_radius;
+    canvas.save();
+    canvas.clipRect(clipl, clipt, clipr, clipb);
+    canvas.drawRoundRect(_tmpRect, r, r, paint);
+    canvas.restore();
+  }
+
+  private int labelColor(KeyValue k, boolean isKeyDown, boolean sublabel)
+  {
+    if (isKeyDown)
+    {
+      int flags = _pointers.getKeyFlags(k);
+      if (flags != -1)
+      {
+        if ((flags & Pointers.FLAG_P_LOCKED) != 0)
+          return _theme.lockedColor;
+        return _theme.activatedColor;
+      }
+      return _theme.pressedColor;
+    }
+    if (k.hasFlagsAny(KeyValue.FLAG_SECONDARY | KeyValue.FLAG_GREYED))
+    {
+      if (k.hasFlagsAny(KeyValue.FLAG_GREYED))
+        return _theme.greyedLabelColor;
+      return _theme.secondaryLabelColor;
+    }
+    return sublabel ? _theme.subLabelColor : _theme.labelColor;
+  }
+
+  private void drawLabel(Canvas canvas, KeyValue kv, float x, float y,
+      float keyH, boolean isKeyDown, Theme.Computed.Key tc)
+  {
+    kv = modifyKey(kv, _mods);
+    if (kv == null)
+      return;
+    float textSize = scaleTextSize(kv, true);
+    Paint p = tc.label_paint(kv.hasFlagsAny(KeyValue.FLAG_KEY_FONT), labelColor(kv, isKeyDown, false), textSize);
+    canvas.drawText(kv.getString(), x, (keyH - p.ascent() - p.descent()) / 2f + y, p);
+  }
+
+  private void drawSubLabel(Canvas canvas, KeyValue kv, float x, float y,
+      float keyW, float keyH, int sub_index, boolean isKeyDown,
+      Theme.Computed.Key tc)
+  {
+    Paint.Align a = LABEL_POSITION_H[sub_index];
+    Vertical v = LABEL_POSITION_V[sub_index];
+    kv = modifyKey(kv, _mods);
+    if (kv == null)
+      return;
+    float textSize = scaleTextSize(kv, false);
+    Paint p = tc.sublabel_paint(kv.hasFlagsAny(KeyValue.FLAG_KEY_FONT), labelColor(kv, isKeyDown, true), textSize, a);
+    float subPadding = _config.keyPadding;
+    if (v == Vertical.CENTER)
+      y += (keyH - p.ascent() - p.descent()) / 2f;
+    else
+      y += (v == Vertical.TOP) ? subPadding - p.ascent() : keyH - subPadding - p.descent();
+    if (a == Paint.Align.CENTER)
+      x += keyW / 2f;
+    else
+      x += (a == Paint.Align.LEFT) ? subPadding : keyW - subPadding;
+    String label = kv.getString();
+    int label_len = label.length();
+    // Limit the label of string keys to 3 characters
+    if (label_len > 3 && kv.getKind() == KeyValue.Kind.String)
+      label_len = 3;
+    canvas.drawText(label, 0, label_len, x, y, p);
+  }
+
+  private void drawIndication(Canvas canvas, KeyboardData.Key k, float x,
+      float y, float keyW, float keyH, Theme.Computed tc)
+  {
+    if (k.indication == null || k.indication.equals(""))
+      return;
+    Paint p = tc.indication_paint;
+    p.setTextSize(_subLabelSize);
+    canvas.drawText(k.indication, 0, k.indication.length(),
+        x + keyW / 2f, (keyH - p.ascent() - p.descent()) * 4/5 + y, p);
+  }
+
+  private float scaleTextSize(KeyValue k, boolean main_label)
+  {
+    float smaller_font = k.hasFlagsAny(KeyValue.FLAG_SMALLER_FONT) ? 0.75f : 1.f;
+    float label_size = main_label ? _mainLabelSize : _subLabelSize;
+    return label_size * smaller_font;
+  }
+}
+
+========== CURRENT: LabelFace.java ==========
+package juloo.keyboard2;
+
+/**
+ * Which of the keyboard's three faces draws one label (local addition, no upstream counterpart).
+ *
+ * <p>{@link #KEY} is the bundled {@code special_font.ttf}, for values flagged
+ * {@link KeyValue#FLAG_KEY_FONT}. Every other label is text, except one that carries a
+ * private-use code point: those are Nerd Font icons (the space bar's window, session and palette
+ * swipes, any {@code tool:<id>:<glyph>} key) that only the symbols font holds. A font the user
+ * picks for labels almost never has them, so drawing them in it renders nothing. They get
+ * {@link #SYMBOL}; the symbols face has no letters, so any text beside the icon falls through to
+ * the system font.
+ */
+public enum LabelFace
+{
+  KEY, SYMBOL, TEXT;
+
+  public static LabelFace of(boolean keyFont, CharSequence label)
+  {
+    if (keyFont)
+      return KEY;
+    return hasIconGlyph(label) ? SYMBOL : TEXT;
+  }
+
+  /** Whether [label] holds a code point from a private-use area (BMP, plane 15 or plane 16). */
+  public static boolean hasIconGlyph(CharSequence label)
+  {
+    if (label == null)
+      return false;
+    for (int i = 0; i < label.length(); )
+    {
+      int cp = Character.codePointAt(label, i);
+      if ((cp >= 0xE000 && cp <= 0xF8FF) || cp >= 0xF0000)
+        return true;
+      i += Character.charCount(cp);
+    }
+    return false;
+  }
+}
+
+========== CURRENT: Pointers.java ==========
+package juloo.keyboard2;
+
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Message;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Iterator;
+import java.util.NoSuchElementException;
+
+/**
+ * Manage pointers (fingers) on the screen and long presses.
+ * Call back to IPointerEventHandler.
+ */
+public final class Pointers implements Handler.Callback
+{
+  public static final int FLAG_P_LATCHABLE = 1;
+  public static final int FLAG_P_LATCHED = (1 << 1);
+  public static final int FLAG_P_FAKE = (1 << 2);
+  public static final int FLAG_P_DOUBLE_TAP_LOCK = (1 << 3);
+  public static final int FLAG_P_LOCKED = (1 << 4);
+  public static final int FLAG_P_SLIDING = (1 << 5);
+  /** Clear latched (only if also FLAG_P_LATCHABLE set). */
+  public static final int FLAG_P_CLEAR_LATCHED = (1 << 6);
+  /** Can't be locked, even when long pressing. */
+  public static final int FLAG_P_CANT_LOCK = (1 << 7);
+
+  private static final float MODIFIER_SWIPE_SLACK = 1.75f;
+
+  private Handler _longpress_handler;
+  private ArrayList<Pointer> _ptrs = new ArrayList<Pointer>();
+  private IPointerEventHandler _handler;
+  private Config _config;
+  private IPointerPreview _preview;
+
+  public Pointers(IPointerEventHandler h, Config c)
+  {
+    _longpress_handler = new Handler(Looper.getMainLooper(), this);
+    _handler = h;
+    _config = c;
+  }
+
+  void setPreviewHandler(IPointerPreview p)
+  {
+    _preview = p;
+  }
+
+  /** Return the list of modifiers currently activated. */
+  public Modifiers getModifiers()
+  {
+    return getModifiers(false);
+  }
+
+  /** When [skip_latched] is true, don't take flags of latched keys into account. */
+  private Modifiers getModifiers(boolean skip_latched)
+  {
+    int n_ptrs = _ptrs.size();
+    KeyValue[] mods = new KeyValue[n_ptrs];
+    int n_mods = 0;
+    for (int i = 0; i < n_ptrs; i++)
+    {
+      Pointer p = _ptrs.get(i);
+      if (p.value != null
+          && !(skip_latched && p.hasFlagsAny(FLAG_P_LATCHED)
+            && (p.flags & FLAG_P_LOCKED) == 0))
+        mods[n_mods++] = p.value;
+    }
+    return Modifiers.ofArray(mods, n_mods);
+  }
+
+  public void reset()
+  {
+    _longpress_handler.removeCallbacksAndMessages(null);
+    _ptrs.clear();
+    if (_preview != null)
+      _preview.onPreviewReset();
+  }
+
+  public void clear()
+  {
+    reset();
+  }
+
+  public boolean hasActivePointers()
+  {
+    for (Pointer pointer : _ptrs)
+      if (pointer.pointerId >= 0)
+        return true;
+    return false;
+  }
+
+  public boolean isKeyDown(KeyboardData.Key k)
+  {
+    for (Pointer p : _ptrs)
+      if (p.key == k)
+        return true;
+    return false;
+  }
+
+  /** See [FLAG_P_*] flags. Returns [-1] if the key is not pressed. */
+  public int getKeyFlags(KeyValue kv)
+  {
+    for (Pointer p : _ptrs)
+      if (p.value != null && p.value.equals(kv))
+        return p.flags;
+    return -1;
+  }
+
+  /** The key must not be already latched. */
+  void add_fake_pointer(KeyboardData.Key key, KeyValue kv, boolean locked)
+  {
+    int flags = pointer_flags_of_kv(kv) | FLAG_P_FAKE | FLAG_P_LATCHED;
+    if (locked)
+      flags |= FLAG_P_LOCKED;
+    Pointer ptr = new Pointer(-1, key, kv, 0.f, 0.f, Modifiers.EMPTY, flags);
+    _ptrs.add(ptr);
+    _handler.onPointerFlagsChanged(false);
+  }
+
+  /** Set whether a key is latched or locked by adding a "fake" pointer, a
+      pointer that is not due to user interaction.
+      This is used by auto-capitalisation. */
+  public void set_fake_pointer_state(KeyboardData.Key key, KeyValue kv,
+      boolean latched, boolean lock)
+  {
+    Pointer ptr = getLatched(key, kv);
+    if (ptr == null)
+    {
+      if (latched)
+      {
+        add_fake_pointer(key, kv, lock);
+        _handler.onPointerFlagsChanged(false);
+      }
+    }
+    else if ((ptr.flags & FLAG_P_FAKE) == 0)
+    {}
+    else if (lock)
+    {
+      removePtr(ptr);
+      if (latched)
+        add_fake_pointer(key, kv, lock);
+      _handler.onPointerFlagsChanged(false);
+    }
+    else if ((ptr.flags & FLAG_P_LOCKED) != 0)
+    {}
+    else if (!latched)
+    {
+      removePtr(ptr);
+      _handler.onPointerFlagsChanged(false);
+    }
+  }
+
+  // Receiving events
+
+  public void onTouchUp(int pointerId)
+  {
+    Pointer ptr = getPtr(pointerId);
+    if (ptr == null)
+      return;
+    if (ptr.hasFlagsAny(FLAG_P_SLIDING))
+    {
+      clearLatched();
+      ptr.sliding.onTouchUp(ptr);
+      previewUp(pointerId);
+      return;
+    }
+    stopLongPress(ptr);
+    KeyValue ptr_value = ptr.value;
+    if (ptr.gesture != null && ptr.gesture.is_in_progress())
+    {
+      ptr.gesture.pointer_up();
+    }
+    Pointer latched = getLatched(ptr);
+    if (latched != null)
+    {
+      removePtr(ptr);
+      if ((latched.flags & (FLAG_P_FAKE | FLAG_P_DOUBLE_TAP_LOCK)) == FLAG_P_DOUBLE_TAP_LOCK)
+        lockPointer(latched, false);
+      else
+      {
+        removePtr(latched);
+        previewLatch(pointerId, false);
+        _handler.onPointerUp(ptr_value, ptr.modifiers);
+      }
+    }
+    else if ((ptr.flags & FLAG_P_LATCHABLE) != 0)
+    {
+      if ((ptr.flags & FLAG_P_CLEAR_LATCHED) != 0)
+        clearLatched();
+      ptr.flags |= FLAG_P_LATCHED;
+      ptr.pointerId = -1;
+      previewLatch(pointerId, true);
+      _handler.onPointerFlagsChanged(false);
+    }
+    else
+    {
+      clearLatched();
+      removePtr(ptr);
+      _handler.onPointerUp(ptr_value, ptr.modifiers);
+    }
+    previewUp(pointerId);
+  }
+
+  Modifiers plainTapModifiers(int pointerId)
+  {
+    Pointer ptr = getPtr(pointerId);
+    if (ptr == null || ptr.pointerId < 0 || ptr.gesture != null || ptr.held
+        || ptr.value == null
+        || ptr.hasFlagsAny(FLAG_P_SLIDING | FLAG_P_LATCHABLE | FLAG_P_LATCHED)
+        || getLatched(ptr) != null)
+      return null;
+    return ptr.modifiers;
+  }
+
+  boolean retargetPlainTap(int pointerId, KeyboardData.Key key)
+  {
+    if (key == null || plainTapModifiers(pointerId) == null)
+      return false;
+    Pointer ptr = getPtr(pointerId);
+    KeyValue value = _handler.modifyKey(key.keys[0], ptr.modifiers);
+    if (value == null || pointer_flags_of_kv(value) != 0)
+      return false;
+    ptr.key = key;
+    ptr.value = value;
+    return true;
+  }
+
+  static boolean holdsCtrlOrAlt(Modifiers mods)
+  {
+    return mods != null
+      && (mods.has(KeyValue.Modifier.CTRL) || mods.has(KeyValue.Modifier.ALT));
+  }
+
+  public void onTouchCancel()
+  {
+    reset();
+    _handler.onPointerFlagsChanged(true);
+  }
+
+  /* Whether an other pointer is down on a non-special key. */
+  private boolean isOtherPointerDown()
+  {
+    for (Pointer p : _ptrs)
+      if (!p.hasFlagsAny(FLAG_P_LATCHED) &&
+          (p.value == null || !p.value.hasFlagsAny(KeyValue.FLAG_SPECIAL)))
+        return true;
+    return false;
+  }
+
+  public void onTouchDown(float x, float y, int pointerId, KeyboardData.Key key)
+  {
+    if (isSliding())
+      return;
+    Modifiers mods = getModifiers(isOtherPointerDown());
+    KeyValue value = _handler.modifyKey(key.keys[0], mods);
+    Pointer ptr = make_pointer(pointerId, key, value, x, y, mods);
+    _ptrs.add(ptr);
+    startLongPress(ptr);
+    if (_preview != null)
+      _preview.onPreviewDown(pointerId, key, value, -1,
+          (ptr.flags & FLAG_P_LATCHABLE) != 0);
+    _handler.onPointerDown(value, false);
+  }
+
+  private float swipeDistanceFor(Pointer ptr)
+  {
+    return ptr.hasFlagsAny(FLAG_P_LATCHABLE)
+      ? _config.swipe_dist_px * MODIFIER_SWIPE_SLACK
+      : _config.swipe_dist_px;
+  }
+
+  static final int[] DIRECTION_TO_INDEX = new int[]{
+    7, 2, 2, 6, 6, 4, 4, 8, 8, 3, 3, 5, 5, 1, 1, 7
+  };
+
+  /**
+   * [direction] is an int between 0 and 15 that represents 16 sections of a
+   * circle, clockwise, starting at the top.
+   */
+  static KeyValue getKeyAtDirection(KeyboardData.Key k, int direction)
+  {
+    return k.keys[DIRECTION_TO_INDEX[direction]];
+  }
+
+  private KeyValue getNearestKeyAtDirection(Pointer ptr, int direction)
+  {
+    KeyValue k;
+    for (int i = 0; i > -4; i = (~i>>31) - i)
+    {
+      int d = (direction + i + 16) % 16;
+      k = _handler.modifyKey(getKeyAtDirection(ptr.key, d), ptr.modifiers);
+      if (k != null)
+      {
+        if (k.getKind() == KeyValue.Kind.Slider && Math.abs(i) >= 2)
+          continue;
+        ptr.slot = DIRECTION_TO_INDEX[d];
+        return k;
+      }
+    }
+    return null;
+  }
+
+  public void onTouchMove(float x, float y, int pointerId)
+  {
+    Pointer ptr = getPtr(pointerId);
+    if (ptr == null)
+      return;
+    if (ptr.hasFlagsAny(FLAG_P_SLIDING))
+    {
+      ptr.sliding.onTouchMove(ptr, x, y);
+      return;
+    }
+
+    if (y == 0.0) y = -400;
+    float dx = x - ptr.downX;
+    float dy = y - ptr.downY;
+
+    float dist = Math.abs(dx) + Math.abs(dy);
+    if (dist < swipeDistanceFor(ptr))
+    {
+      if (ptr.gesture == null || !ptr.gesture.is_in_progress())
+        return;
+      ptr.gesture.moved_to_center();
+      ptr.slot = -1;
+      ptr.value = apply_gesture(ptr, ptr.gesture.get_gesture());
+      ptr.flags = ptr.value == null ? 0 : pointer_flags_of_kv(ptr.value);
+      previewMoved(ptr);
+    }
+    else
+    {
+      double a = Math.atan2(dy, dx) + Math.PI;
+      int direction = ((int)(a * 8 / Math.PI) + 12) % 16;
+      if (ptr.gesture == null)
+      {
+        ptr.gesture = new Gesture(direction, _config.circle_sensitivity);
+        KeyValue new_value = getNearestKeyAtDirection(ptr, direction);
+        if (new_value != null)
+        {
+          ptr.value = new_value;
+          ptr.flags = pointer_flags_of_kv(new_value);
+          if (new_value.getKind() == KeyValue.Kind.Slider)
+            startSliding(ptr, x, y, dx, dy, new_value);
+          previewMoved(ptr);
+          _handler.onPointerDown(new_value, true);
+        }
+      }
+      else if (ptr.gesture.changed_direction(direction))
+      {
+        if (!ptr.gesture.is_in_progress())
+        {
+          _handler.onPointerFlagsChanged(true);
+        }
+        else
+        {
+          ptr.value = apply_gesture(ptr, ptr.gesture.get_gesture());
+          restartLongPress(ptr);
+          ptr.flags = 0;
+          previewMoved(ptr);
+          _handler.onPointerFlagsChanged(true);
+        }
+      }
+    }
+  }
+
+  // Pointers management
+
+  private Pointer getPtr(int pointerId)
+  {
+    for (Pointer p : _ptrs)
+      if (p.pointerId == pointerId)
+        return p;
+    return null;
+  }
+
+  private void removePtr(Pointer ptr)
+  {
+    _ptrs.remove(ptr);
+  }
+
+  private Pointer getLatched(Pointer target)
+  {
+    return getLatched(target.key, target.value);
+  }
+
+  private Pointer getLatched(KeyboardData.Key k, KeyValue v)
+  {
+    if (v == null)
+      return null;
+    for (Pointer p : _ptrs)
+      if (p.key == k && p.hasFlagsAny(FLAG_P_LATCHED)
+          && p.value != null && p.value.equals(v))
+        return p;
+    return null;
+  }
+
+  private void clearLatched()
+  {
+    for (int i = _ptrs.size() - 1; i >= 0; i--)
+    {
+      Pointer ptr = _ptrs.get(i);
+      if (ptr.hasFlagsAny(FLAG_P_LATCHED) && (ptr.flags & FLAG_P_LOCKED) == 0)
+        _ptrs.remove(i);
+      else if ((ptr.flags & FLAG_P_LATCHABLE) != 0)
+        ptr.flags &= ~FLAG_P_LATCHABLE;
+    }
+  }
+
+  private void lockPointer(Pointer ptr, boolean shouldVibrate)
+  {
+    ptr.flags = (ptr.flags & ~FLAG_P_DOUBLE_TAP_LOCK) | FLAG_P_LOCKED;
+    previewLatch(ptr.pointerId, true);
+    _handler.onPointerFlagsChanged(shouldVibrate);
+  }
+
+  boolean isSliding()
+  {
+    for (Pointer ptr : _ptrs)
+      if (ptr.hasFlagsAny(FLAG_P_SLIDING))
+        return true;
+    return false;
+  }
+
+  // Key repeat
+
+  @Override
+  public boolean handleMessage(Message msg)
+  {
+    for (Pointer ptr : _ptrs)
+    {
+      if (ptr.timeoutWhat == msg.what)
+      {
+        handleLongPress(ptr);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static int uniqueTimeoutWhat = 0;
+
+  private void startLongPress(Pointer ptr)
+  {
+    int what = (uniqueTimeoutWhat++);
+    ptr.timeoutWhat = what;
+    _longpress_handler.sendEmptyMessageDelayed(what, _config.longPressTimeout);
+  }
+
+  private void stopLongPress(Pointer ptr)
+  {
+    _longpress_handler.removeMessages(ptr.timeoutWhat);
+  }
+
+  private void restartLongPress(Pointer ptr)
+  {
+    stopLongPress(ptr);
+    startLongPress(ptr);
+  }
+
+  private void handleLongPress(Pointer ptr)
+  {
+    ptr.held = true;
+    if ((ptr.flags & FLAG_P_LATCHABLE) != 0)
+    {
+      if (!ptr.hasFlagsAny(FLAG_P_CANT_LOCK))
+        lockPointer(ptr, true);
+      return;
+    }
+    if (ptr.hasFlagsAny(FLAG_P_LATCHED) || ptr.value == null)
+      return;
+    KeyValue kv = KeyModifier.modify_long_press(ptr.value);
+    if (!kv.equals(ptr.value))
+    {
+      ptr.value = kv;
+      previewMoved(ptr);
+      _handler.onPointerDown(kv, true);
+      return;
+    }
+    if (kv.hasFlagsAny(KeyValue.FLAG_SPECIAL))
+      return;
+    if (_config.keyrepeat_enabled)
+    {
+      _handler.onPointerHold(kv, ptr.modifiers, VibratorCompat.Mode.NONE);
+      _longpress_handler.sendEmptyMessageDelayed(ptr.timeoutWhat,
+          _config.longPressInterval);
+    }
+  }
+
+  // Sliding
+
+  void startSliding(Pointer ptr, float x, float y, float dx, float dy, KeyValue kv)
+  {
+    int r = kv.getSliderRepeat();
+    int dirx = dx < 0 ? -r : r;
+    int diry = dy < 0 ? -r : r;
+    stopLongPress(ptr);
+    ptr.flags |= FLAG_P_SLIDING;
+    ptr.sliding = new Sliding(x, y, dirx, diry, kv.getSlider());
+  }
+
+  private void previewMoved(Pointer ptr)
+  {
+    if (_preview != null && ptr.pointerId >= 0)
+      _preview.onPreviewMoved(ptr.pointerId, ptr.value, ptr.slot);
+  }
+
+  private void previewLatch(int pointerId, boolean latched)
+  {
+    if (_preview != null && pointerId >= 0)
+      _preview.onPreviewLatch(pointerId, latched);
+  }
+
+  private void previewUp(int pointerId)
+  {
+    if (_preview != null)
+      _preview.onPreviewUp(pointerId);
+  }
+
+  int pointer_flags_of_kv(KeyValue kv)
+  {
+    int flags = 0;
+    if (kv.hasFlagsAny(KeyValue.FLAG_LATCH))
+    {
+      if (!kv.hasFlagsAny(KeyValue.FLAG_SPECIAL))
+        flags |= FLAG_P_CLEAR_LATCHED | FLAG_P_CANT_LOCK;
+      flags |= FLAG_P_LATCHABLE;
+    }
+    if (_config.double_tap_lock_shift &&
+        kv.hasFlagsAny(KeyValue.FLAG_DOUBLE_TAP_LOCK))
+      flags |= FLAG_P_DOUBLE_TAP_LOCK;
+    return flags;
+  }
+
+  // Gestures
+
+  KeyValue apply_gesture(Pointer ptr, Gesture.Name gesture)
+  {
+    switch (gesture)
+    {
+      case None:
+        return ptr.value;
+      case Swipe:
+        return ptr.value;
+      case Roundtrip:
+        return
+          modify_key_with_extra_modifier(
+              ptr,
+              getNearestKeyAtDirection(ptr, ptr.gesture.current_direction()),
+              KeyValue.Modifier.GESTURE);
+      case Circle:
+        ptr.slot = -1;
+        return
+          modify_key_with_extra_modifier(ptr, ptr.key.keys[0],
+              KeyValue.Modifier.GESTURE);
+      case Anticircle:
+        ptr.slot = -1;
+        return _handler.modifyKey(ptr.key.anticircle, ptr.modifiers);
+    }
+    return ptr.value;
+  }
+
+  KeyValue modify_key_with_extra_modifier(Pointer ptr, KeyValue kv,
+      KeyValue.Modifier extra_mod)
+  {
+    return
+      _handler.modifyKey(kv,
+        ptr.modifiers.with_extra_mod(KeyValue.makeInternalModifier(extra_mod)));
+  }
+
+  // Pointers
+
+  Pointer make_pointer(int p, KeyboardData.Key k, KeyValue v, float x, float y,
+      Modifiers m)
+  {
+    int flags = (v == null) ? 0 : pointer_flags_of_kv(v);
+    return new Pointer(p, k, v, x, y, m, flags);
+  }
+
+  private static final class Pointer
+  {
+    public int pointerId;
+    public KeyboardData.Key key;
+    public boolean held;
+    public Gesture gesture;
+    public KeyValue value;
+    public float downX;
+    public float downY;
+    public Modifiers modifiers;
+    public int flags;
+    public int timeoutWhat;
+    public Sliding sliding;
+    public int slot;
+
+    public Pointer(int p, KeyboardData.Key k, KeyValue v, float x, float y, Modifiers m, int f)
+    {
+      pointerId = p;
+      key = k;
+      gesture = null;
+      value = v;
+      slot = -1;
+      downX = x;
+      downY = y;
+      modifiers = m;
+      flags = f;
+      timeoutWhat = -1;
+      sliding = null;
+    }
+
+    public boolean hasFlagsAny(int has)
+    {
+      return ((flags & has) != 0);
+    }
+  }
+
+  public final class Sliding
+  {
+    float d = 0.f;
+    float speed = 0.5f;
+    float last_x;
+    float last_y;
+    long last_move_ms = -1;
+    long last_event_ms = 0;
+    KeyValue.Slider slider;
+    int direction_x;
+    int direction_y;
+
+    public Sliding(float x, float y, int dirx, int diry, KeyValue.Slider s)
+    {
+      last_x = x;
+      last_y = y;
+      slider = s;
+      direction_x = dirx;
+      direction_y = diry;
+    }
+
+    static final float SPEED_SMOOTHING = 0.95f;
+    static final float SPEED_MAX = 4.f;
+    static final float SPEED_VERTICAL_MULT = 0.5f;
+    static final float SPEED_WORD_MULT = 0.25f;
+    static final float VIBRATION_SPEED_CUTOFF = 1.5f;
+    static final long EVENT_INTERVAL_MS = 20;
+
+    public void onTouchMove(Pointer ptr, float x, float y)
+    {
+      float travelled = Math.abs(x - last_x) + Math.abs(y - last_y);
+      if (last_move_ms == -1)
+      {
+        if (travelled < (_config.swipe_dist_px + _config.slide_step_px))
+          return;
+        last_move_ms = System.currentTimeMillis();
+      }
+      float current_speed = speed / _config.slide_step_px;
+      if (slider.isVertical()) {
+        d += (y - last_y) * current_speed * direction_y * SPEED_VERTICAL_MULT;
+      } else {
+        if (ptr.modifiers.has(KeyValue.Modifier.CTRL))
+          current_speed *= SPEED_WORD_MULT;
+        d += (x - last_x) * current_speed * direction_x;
+      }
+
+      update_speed(travelled, x, y);
+      int d_ = (int)d;
+      if (d_ != 0 && last_move_ms - last_event_ms >= EVENT_INTERVAL_MS)
+      {
+        d -= d_;
+        last_event_ms = last_move_ms;
+        VibratorCompat.Mode mode =
+          (speed > VIBRATION_SPEED_CUTOFF) ?
+          VibratorCompat.Mode.SLIDING : VibratorCompat.Mode.TAP;
+        _handler.onPointerHold(KeyValue.sliderKey(slider, d_), ptr.modifiers, mode);
+      }
+    }
+
+    public void onTouchUp(Pointer ptr)
+    {
+      removePtr(ptr);
+      _handler.onPointerFlagsChanged(false);
+    }
+
+    void update_speed(float travelled, float x, float y)
+    {
+      long now = System.currentTimeMillis();
+      float delta_ms = (float)(now - last_move_ms);
+      float instant_speed = Math.min(SPEED_MAX, travelled / delta_ms + 1.f);
+      speed = speed + (instant_speed - speed) * (1 - (float)Math.pow(SPEED_SMOOTHING, delta_ms));
+      last_move_ms = now;
+      last_x = x;
+      last_y = y;
+    }
+  }
+
+  public static final class Modifiers
+  {
+    private final KeyValue[] _mods;
+    private final int _size;
+
+    private Modifiers(KeyValue[] m, int s)
+    {
+      _mods = m; _size = s;
+    }
+
+    public KeyValue get(int i) { return _mods[_size - 1 - i]; }
+    public int size() { return _size; }
+    public boolean has(KeyValue.Modifier m)
+    {
+      for (int i = 0; i < _size; i++)
+      {
+        KeyValue kv = _mods[i];
+        switch (kv.getKind())
+        {
+          case Modifier:
+            if (kv.getModifier().equals(m))
+              return true;
+        }
+      }
+      return false;
+    }
+
+    public Modifiers with_extra_mod(KeyValue m)
+    {
+      KeyValue[] newmods = Arrays.copyOf(_mods, _size + 1);
+      newmods[_size] = m;
+      return ofArray(newmods, newmods.length);
+    }
+
+    public Iterator<KeyValue> diff(Modifiers m2)
+    {
+      return new ModifiersDiffIterator(this, m2);
+    }
+
+    @Override
+    public int hashCode() { return Arrays.hashCode(_mods); }
+    @Override
+    public boolean equals(Object obj)
+    {
+      return Arrays.equals(_mods, ((Modifiers)obj)._mods);
+    }
+
+    public static final Modifiers EMPTY =
+      new Modifiers(new KeyValue[0], 0);
+
+    protected static Modifiers ofArray(KeyValue[] mods, int size)
+    {
+      if (size > 1)
+      {
+        Arrays.sort(mods, 0, size);
+        int j = 0;
+        for (int i = 0; i < size; i++)
+        {
+          KeyValue m = mods[i];
+          if (m != null && (i + 1 >= size || m != mods[i + 1]))
+          {
+            mods[j] = m;
+            j++;
+          }
+        }
+        size = j;
+      }
+      return new Modifiers(mods, size);
+    }
+
+    static final class ModifiersDiffIterator
+        implements Iterator<KeyValue>
+    {
+      Modifiers m1;
+      int i1 = 0;
+      Modifiers m2;
+      int i2 = 0;
+
+      public ModifiersDiffIterator(Modifiers m1_, Modifiers m2_)
+      {
+        m1 = m1_;
+        m2 = m2_;
+        advance();
+      }
+
+      public boolean hasNext()
+      {
+        return i1 < m1._size;
+      }
+
+      public KeyValue next()
+      {
+        if (i1 >= m1._size)
+          throw new NoSuchElementException();
+        KeyValue m = m1._mods[i1];
+        i1++;
+        advance();
+        return m;
+      }
+
+      void advance()
+      {
+        while (i1 < m1.size())
+        {
+          KeyValue m = m1._mods[i1];
+          while (true)
+          {
+            if (i2 >= m2._size)
+              return;
+            int d = m.compareTo(m2._mods[i2]);
+            if (d < 0)
+              return;
+            i2++;
+            if (d == 0)
+              break;
+          }
+          i1++;
+        }
+      }
+    }
+  }
+
+  public interface IPointerEventHandler
+  {
+    public KeyValue modifyKey(KeyValue k, Modifiers mods);
+    public void onPointerDown(KeyValue k, boolean isSwipe);
+    public void onPointerUp(KeyValue k, Modifiers mods);
+    public void onPointerFlagsChanged(boolean shouldVibrate);
+    public void onPointerHold(KeyValue k, Modifiers mods, VibratorCompat.Mode vibrateStrength);
+  }
+
+  public interface IPointerPreview
+  {
+    void onPreviewDown(int pointerId, KeyboardData.Key key, KeyValue value, int slot,
+        boolean latchable);
+    void onPreviewMoved(int pointerId, KeyValue value, int slot);
+    void onPreviewLatch(int pointerId, boolean latched);
+    void onPreviewUp(int pointerId);
+    void onPreviewReset();
+  }
+}
+
+========== UPSTREAM: Pointers.java ==========
+package juloo.keyboard2;
+
+import android.os.Handler;
+import android.os.Message;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Iterator;
+import java.util.NoSuchElementException;
+
+/**
+ * Manage pointers (fingers) on the screen and long presses.
+ * Call back to IPointerEventHandler.
+ */
+public final class Pointers implements Handler.Callback
+{
+  public static final int FLAG_P_LATCHABLE = 1;
+  public static final int FLAG_P_LATCHED = (1 << 1);
+  public static final int FLAG_P_FAKE = (1 << 2);
+  public static final int FLAG_P_DOUBLE_TAP_LOCK = (1 << 3);
+  public static final int FLAG_P_LOCKED = (1 << 4);
+  public static final int FLAG_P_SLIDING = (1 << 5);
+  /** Clear latched (only if also FLAG_P_LATCHABLE set). */
+  public static final int FLAG_P_CLEAR_LATCHED = (1 << 6);
+  /** Can't be locked, even when long pressing. */
+  public static final int FLAG_P_CANT_LOCK = (1 << 7);
+
+  private Handler _longpress_handler;
+  private ArrayList<Pointer> _ptrs = new ArrayList<Pointer>();
+  private IPointerEventHandler _handler;
+  private Config _config;
+
+  public Pointers(IPointerEventHandler h, Config c)
+  {
+    _longpress_handler = new Handler(this);
+    _handler = h;
+    _config = c;
+  }
+
+  /** Return the list of modifiers currently activated. */
+  public Modifiers getModifiers()
+  {
+    return getModifiers(false);
+  }
+
+  /** When [skip_latched] is true, don't take flags of latched keys into account. */
+  private Modifiers getModifiers(boolean skip_latched)
+  {
+    int n_ptrs = _ptrs.size();
+    KeyValue[] mods = new KeyValue[n_ptrs];
+    int n_mods = 0;
+    for (int i = 0; i < n_ptrs; i++)
+    {
+      Pointer p = _ptrs.get(i);
+      if (p.value != null
+          && !(skip_latched && p.hasFlagsAny(FLAG_P_LATCHED)
+            && (p.flags & FLAG_P_LOCKED) == 0))
+        mods[n_mods++] = p.value;
+    }
+    return Modifiers.ofArray(mods, n_mods);
+  }
+
+  public void clear()
+  {
+    for (Pointer p : _ptrs)
+      stopLongPress(p);
+    _ptrs.clear();
+  }
+
+  public boolean isKeyDown(KeyboardData.Key k)
+  {
+    for (Pointer p : _ptrs)
+      if (p.key == k)
+        return true;
+    return false;
+  }
+
+  /** See [FLAG_P_*] flags. Returns [-1] if the key is not pressed. */
+  public int getKeyFlags(KeyValue kv)
+  {
+    for (Pointer p : _ptrs)
+      if (p.value != null && p.value.equals(kv))
+        return p.flags;
+    return -1;
+  }
+
+  /** The key must not be already latched . */
+  void add_fake_pointer(KeyboardData.Key key, KeyValue kv, boolean locked)
+  {
+    int flags = pointer_flags_of_kv(kv) | FLAG_P_FAKE | FLAG_P_LATCHED;
+    if (locked)
+      flags |= FLAG_P_LOCKED;
+    Pointer ptr = new Pointer(-1, key, kv, 0.f, 0.f, Modifiers.EMPTY, flags);
+    _ptrs.add(ptr);
+    _handler.onPointerFlagsChanged(false);
+  }
+
+  /** Set whether a key is latched or locked by adding a "fake" pointer, a
+      pointer that is not due to user interaction.
+      This is used by auto-capitalisation.
+
+      When [lock] is true, [latched] control whether the modifier is locked or disabled.
+      When [lock] is false, an existing locked pointer is not affected. */
+  public void set_fake_pointer_state(KeyboardData.Key key, KeyValue kv,
+      boolean latched, boolean lock)
+  {
+    Pointer ptr = getLatched(key, kv);
+    if (ptr == null)
+    {
+      // No existing pointer, latch the key.
+      if (latched)
+      {
+        add_fake_pointer(key, kv, lock);
+        _handler.onPointerFlagsChanged(false);
+      }
+    }
+    else if ((ptr.flags & FLAG_P_FAKE) == 0)
+    {} // Key already latched but not by a fake ptr, do nothing.
+    else if (lock)
+    {
+      // Acting on locked modifiers, replace the pointer each time.
+      removePtr(ptr);
+      if (latched)
+        add_fake_pointer(key, kv, lock);
+      _handler.onPointerFlagsChanged(false);
+    }
+    else if ((ptr.flags & FLAG_P_LOCKED) != 0)
+    {} // Existing ptr is locked but [lock] is false, do not continue.
+    else if (!latched)
+    {
+      // Key is latched by a fake ptr. Unlatch if requested.
+      removePtr(ptr);
+      _handler.onPointerFlagsChanged(false);
+    }
+  }
+
+  // Receiving events
+
+  public void onTouchUp(int pointerId)
+  {
+    Pointer ptr = getPtr(pointerId);
+    if (ptr == null)
+      return;
+    if (ptr.hasFlagsAny(FLAG_P_SLIDING))
+    {
+      clearLatched();
+      ptr.sliding.onTouchUp(ptr);
+      return;
+    }
+    stopLongPress(ptr);
+    KeyValue ptr_value = ptr.value;
+    if (ptr.gesture != null && ptr.gesture.is_in_progress())
+    {
+      // A gesture was in progress
+      ptr.gesture.pointer_up();
+    }
+    Pointer latched = getLatched(ptr);
+    if (latched != null) // Already latched
+    {
+      removePtr(ptr); // Remove dupplicate
+      // Toggle lockable key, except if it's a fake pointer
+      if ((latched.flags & (FLAG_P_FAKE | FLAG_P_DOUBLE_TAP_LOCK)) == FLAG_P_DOUBLE_TAP_LOCK)
+        lockPointer(latched, false);
+      else // Otherwise, unlatch
+      {
+        removePtr(latched);
+        _handler.onPointerUp(ptr_value, ptr.modifiers);
+      }
+    }
+    else if ((ptr.flags & FLAG_P_LATCHABLE) != 0)
+    {
+      // Latchable but non-special keys must clear latched.
+      if ((ptr.flags & FLAG_P_CLEAR_LATCHED) != 0)
+        clearLatched();
+      ptr.flags |= FLAG_P_LATCHED;
+      ptr.pointerId = -1;
+      _handler.onPointerFlagsChanged(false);
+    }
+    else
+    {
+      clearLatched();
+      removePtr(ptr);
+      _handler.onPointerUp(ptr_value, ptr.modifiers);
+    }
+  }
+
+  public void onTouchCancel()
+  {
+    clear();
+    _handler.onPointerFlagsChanged(true);
+  }
+
+  /* Whether an other pointer is down on a non-special key. */
+  private boolean isOtherPointerDown()
+  {
+    for (Pointer p : _ptrs)
+      if (!p.hasFlagsAny(FLAG_P_LATCHED) &&
+          (p.value == null || !p.value.hasFlagsAny(KeyValue.FLAG_SPECIAL)))
+        return true;
+    return false;
+  }
+
+  public void onTouchDown(float x, float y, int pointerId, KeyboardData.Key key)
+  {
+    // Ignore new presses while a sliding key is active. On some devices, ghost
+    // touch events can happen while the pointer travels on top of other keys.
+    if (isSliding())
+      return;
+    // Don't take latched modifiers into account if an other key is pressed.
+    // The other key already "own" the latched modifiers and will clear them.
+    Modifiers mods = getModifiers(isOtherPointerDown());
+    KeyValue value = _handler.modifyKey(key.keys[0], mods);
+    Pointer ptr = make_pointer(pointerId, key, value, x, y, mods);
+    _ptrs.add(ptr);
+    startLongPress(ptr);
+    _handler.onPointerDown(value, false);
+  }
+
+  static final int[] DIRECTION_TO_INDEX = new int[]{
+    7, 2, 2, 6, 6, 4, 4, 8, 8, 3, 3, 5, 5, 1, 1, 7
+  };
+
+  /**
+   * [direction] is an int between [0] and [15] that represent 16 sections of a
+   * circle, clockwise, starting at the top.
+   */
+  static KeyValue getKeyAtDirection(KeyboardData.Key k, int direction)
+  {
+    return k.keys[DIRECTION_TO_INDEX[direction]];
+  }
+
+  /**
+   * Get the key nearest to [direction] that is not key0. Take care
+   * of applying [_handler.modifyKey] to the selected key in the same
+   * operation to be sure to treat removed keys correctly.
+   * Return [null] if no key could be found in the given direction or
+   * if the selected key didn't change.
+   */
+  private KeyValue getNearestKeyAtDirection(Pointer ptr, int direction)
+  {
+    KeyValue k;
+    // [i] is [0, -1, +1, ..., -3, +3], scanning 43% of the circle's area,
+    // centered on the initial swipe direction.
+    for (int i = 0; i > -4; i = (~i>>31) - i)
+    {
+      int d = (direction + i + 16) % 16;
+      // Don't make the difference between a key that doesn't exist and a key
+      // that is removed by [_handler]. Triggers side effects.
+      k = _handler.modifyKey(getKeyAtDirection(ptr.key, d), ptr.modifiers);
+      if (k != null)
+      {
+        // When the nearest key is a slider, it is only selected if it's placed
+        // within 18% of the original swipe direction.
+        // This reduces accidental swipes on the slider and allow typing circle
+        // gestures without being interrupted by the slider.
+        if (k.getKind() == KeyValue.Kind.Slider && Math.abs(i) >= 2)
+          continue;
+        return k;
+      }
+    }
+    return null;
+  }
+
+  public void onTouchMove(float x, float y, int pointerId)
+  {
+    Pointer ptr = getPtr(pointerId);
+    if (ptr == null)
+      return;
+    if (ptr.hasFlagsAny(FLAG_P_SLIDING))
+    {
+      ptr.sliding.onTouchMove(ptr, x, y);
+      return;
+    }
+
+    // The position in a IME windows is clampled to view.
+    // For a better up swipe behaviour, set the y position to a negative value when clamped.
+    if (y == 0.0) y = -400;
+    float dx = x - ptr.downX;
+    float dy = y - ptr.downY;
+
+    float dist = Math.abs(dx) + Math.abs(dy);
+    if (dist < _config.swipe_dist_px)
+    {
+      // Pointer is still on the center.
+      if (ptr.gesture == null || !ptr.gesture.is_in_progress())
+        return;
+      // Gesture ended
+      ptr.gesture.moved_to_center();
+      ptr.value = apply_gesture(ptr, ptr.gesture.get_gesture());
+      ptr.flags = 0;
+
+    }
+    else
+    { // Pointer is on a quadrant.
+      // See [getKeyAtDirection()] for the meaning. The starting point on the
+      // circle is the top direction.
+      double a = Math.atan2(dy, dx) + Math.PI;
+      // a is between 0 and 2pi, 0 is pointing to the left
+      // add 12 to align 0 to the top
+      int direction = ((int)(a * 8 / Math.PI) + 12) % 16;
+      if (ptr.gesture == null)
+      { // Gesture starts
+
+        ptr.gesture = new Gesture(direction);
+        KeyValue new_value = getNearestKeyAtDirection(ptr, direction);
+        if (new_value != null)
+        { // Pointer is swiping into a side key.
+
+          ptr.value = new_value;
+          ptr.flags = pointer_flags_of_kv(new_value);
+          // Start sliding mode
+          if (new_value.getKind() == KeyValue.Kind.Slider)
+            startSliding(ptr, x, y, dx, dy, new_value);
+          _handler.onPointerDown(new_value, true);
+        }
+
+      }
+      else if (ptr.gesture.changed_direction(direction))
+      { // Gesture changed state
+        if (!ptr.gesture.is_in_progress())
+        { // Gesture ended
+          _handler.onPointerFlagsChanged(true);
+        }
+        else
+        {
+          ptr.value = apply_gesture(ptr, ptr.gesture.get_gesture());
+          restartLongPress(ptr);
+          ptr.flags = 0; // Special behaviors are ignored during a gesture.
+          _handler.onPointerFlagsChanged(true); // Vibrate
+        }
+      }
+    }
+  }
+
+  // Pointers management
+
+  private Pointer getPtr(int pointerId)
+  {
+    for (Pointer p : _ptrs)
+      if (p.pointerId == pointerId)
+        return p;
+    return null;
+  }
+
+  private void removePtr(Pointer ptr)
+  {
+    _ptrs.remove(ptr);
+  }
+
+  private Pointer getLatched(Pointer target)
+  {
+    return getLatched(target.key, target.value);
+  }
+
+  private Pointer getLatched(KeyboardData.Key k, KeyValue v)
+  {
+    if (v == null)
+      return null;
+    for (Pointer p : _ptrs)
+      if (p.key == k && p.hasFlagsAny(FLAG_P_LATCHED)
+          && p.value != null && p.value.equals(v))
+        return p;
+    return null;
+  }
+
+  private void clearLatched()
+  {
+    for (int i = _ptrs.size() - 1; i >= 0; i--)
+    {
+      Pointer ptr = _ptrs.get(i);
+      // Latched and not locked, remove
+      if (ptr.hasFlagsAny(FLAG_P_LATCHED) && (ptr.flags & FLAG_P_LOCKED) == 0)
+        _ptrs.remove(i);
+      // Not latched but pressed, don't latch once released and stop long press.
+      else if ((ptr.flags & FLAG_P_LATCHABLE) != 0)
+        ptr.flags &= ~FLAG_P_LATCHABLE;
+    }
+  }
+
+  /** Make a pointer into the locked state. */
+  private void lockPointer(Pointer ptr, boolean shouldVibrate)
+  {
+    ptr.flags = (ptr.flags & ~FLAG_P_DOUBLE_TAP_LOCK) | FLAG_P_LOCKED;
+    _handler.onPointerFlagsChanged(shouldVibrate);
+  }
+
+  boolean isSliding()
+  {
+    for (Pointer ptr : _ptrs)
+      if (ptr.hasFlagsAny(FLAG_P_SLIDING))
+        return true;
+    return false;
+  }
+
+  // Key repeat
+
+  /** Message from [_longpress_handler]. */
+  @Override
+  public boolean handleMessage(Message msg)
+  {
+    for (Pointer ptr : _ptrs)
+    {
+      if (ptr.timeoutWhat == msg.what)
+      {
+        handleLongPress(ptr);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static int uniqueTimeoutWhat = 0;
+
+  private void startLongPress(Pointer ptr)
+  {
+    int what = (uniqueTimeoutWhat++);
+    ptr.timeoutWhat = what;
+    _longpress_handler.sendEmptyMessageDelayed(what, _config.longPressTimeout);
+  }
+
+  private void stopLongPress(Pointer ptr)
+  {
+    _longpress_handler.removeMessages(ptr.timeoutWhat);
+  }
+
+  private void restartLongPress(Pointer ptr)
+  {
+    stopLongPress(ptr);
+    startLongPress(ptr);
+  }
+
+  /** A pointer is long pressing. */
+  private void handleLongPress(Pointer ptr)
+  {
+    // Long press toggle lock on modifiers
+    if ((ptr.flags & FLAG_P_LATCHABLE) != 0)
+    {
+      if (!ptr.hasFlagsAny(FLAG_P_CANT_LOCK))
+        lockPointer(ptr, true);
+      return;
+    }
+    // Latched key, no key
+    if (ptr.hasFlagsAny(FLAG_P_LATCHED) || ptr.value == null)
+      return;
+    // Key is long-pressable
+    KeyValue kv = KeyModifier.modify_long_press(ptr.value);
+    if (!kv.equals(ptr.value))
+    {
+      ptr.value = kv;
+      _handler.onPointerDown(kv, true);
+      return;
+    }
+    // Special keys
+    if (kv.hasFlagsAny(KeyValue.FLAG_SPECIAL))
+      return;
+    // For every other keys, key-repeat
+    if (_config.keyrepeat_enabled)
+    {
+      _handler.onPointerHold(kv, ptr.modifiers, VibratorCompat.Mode.NONE);
+      _longpress_handler.sendEmptyMessageDelayed(ptr.timeoutWhat,
+          _config.longPressInterval);
+    }
+  }
+
+  // Sliding
+
+  /** When sliding is ongoing, key events are handled by the [Slider] class.
+      [kv] must be of kind [Slider]. */
+  void startSliding(Pointer ptr, float x, float y, float dx, float dy, KeyValue kv)
+  {
+    int r = kv.getSliderRepeat();
+    int dirx = dx < 0 ? -r : r;
+    int diry = dy < 0 ? -r : r;
+    stopLongPress(ptr);
+    ptr.flags |= FLAG_P_SLIDING;
+    ptr.sliding = new Sliding(x, y, dirx, diry, kv.getSlider());
+  }
+
+  /** Return the [FLAG_P_*] flags that correspond to pressing [kv]. */
+  int pointer_flags_of_kv(KeyValue kv)
+  {
+    int flags = 0;
+    if (kv.hasFlagsAny(KeyValue.FLAG_LATCH))
+    {
+      // Non-special latchable key must clear modifiers and can't be locked
+      if (!kv.hasFlagsAny(KeyValue.FLAG_SPECIAL))
+        flags |= FLAG_P_CLEAR_LATCHED | FLAG_P_CANT_LOCK;
+      flags |= FLAG_P_LATCHABLE;
+    }
+    if (_config.double_tap_lock_shift &&
+        kv.hasFlagsAny(KeyValue.FLAG_DOUBLE_TAP_LOCK))
+      flags |= FLAG_P_DOUBLE_TAP_LOCK;
+    return flags;
+  }
+
+  // Gestures
+
+  /** Apply a gesture to the current key. */
+  KeyValue apply_gesture(Pointer ptr, Gesture.Name gesture)
+  {
+    switch (gesture)
+    {
+      case None:
+        return ptr.value;
+      case Swipe:
+        return ptr.value;
+      case Roundtrip:
+        return
+          modify_key_with_extra_modifier(
+              ptr,
+              getNearestKeyAtDirection(ptr, ptr.gesture.current_direction()),
+              KeyValue.Modifier.GESTURE);
+      case Circle:
+        return
+          modify_key_with_extra_modifier(ptr, ptr.key.keys[0],
+              KeyValue.Modifier.GESTURE);
+      case Anticircle:
+        return _handler.modifyKey(ptr.key.anticircle, ptr.modifiers);
+    }
+    return ptr.value; // Unreachable
+  }
+
+  KeyValue modify_key_with_extra_modifier(Pointer ptr, KeyValue kv,
+      KeyValue.Modifier extra_mod)
+  {
+    return
+      _handler.modifyKey(kv,
+        ptr.modifiers.with_extra_mod(KeyValue.makeInternalModifier(extra_mod)));
+  }
+
+  // Pointers
+
+  Pointer make_pointer(int p, KeyboardData.Key k, KeyValue v, float x, float y,
+      Modifiers m)
+  {
+    int flags = (v == null) ? 0 : pointer_flags_of_kv(v);
+    return new Pointer(p, k, v, x, y, m, flags);
+  }
+
+  private static final class Pointer
+  {
+    /** -1 when latched. */
+    public int pointerId;
+    /** The Key pressed by this Pointer */
+    public final KeyboardData.Key key;
+    /** Gesture state, see [Gesture]. [null] means the pointer has not moved out of the center region. */
+    public Gesture gesture;
+    /** Selected value with [modifiers] applied. */
+    public KeyValue value;
+    public float downX;
+    public float downY;
+    /** Modifier flags at the time the key was pressed. */
+    public Modifiers modifiers;
+    /** See [FLAG_P_*] flags. */
+    public int flags;
+    /** Identify timeout messages. */
+    public int timeoutWhat;
+    /** [null] when not in sliding mode. */
+    public Sliding sliding;
+
+    public Pointer(int p, KeyboardData.Key k, KeyValue v, float x, float y, Modifiers m, int f)
+    {
+      pointerId = p;
+      key = k;
+      gesture = null;
+      value = v;
+      downX = x;
+      downY = y;
+      modifiers = m;
+      flags = f;
+      timeoutWhat = -1;
+      sliding = null;
+    }
+
+    public boolean hasFlagsAny(int has)
+    {
+      return ((flags & has) != 0);
+    }
+  }
+
+  public final class Sliding
+  {
+    /** Accumulated distance since last event. */
+    float d = 0.f;
+    /** The slider speed changes depending on the pointer speed. */
+    float speed = 0.5f;
+    /** Coordinate of the last move. */
+    float last_x;
+    float last_y;
+    /** [System.currentTimeMillis()] at the time of the last move. Equals to
+      [-1] when the sliding hasn't started yet. */
+    long last_move_ms = -1;
+    /** Used to throttle move events and vibrations. */
+    long last_event_ms = 0;
+    /** The property which is being slided. */
+    KeyValue.Slider slider;
+    /** Direction of the initial movement, positive if sliding to the right and
+        negative if sliding to the left. */
+    int direction_x;
+    int direction_y;
+
+    public Sliding(float x, float y, int dirx, int diry, KeyValue.Slider s)
+    {
+      last_x = x;
+      last_y = y;
+      slider = s;
+      direction_x = dirx;
+      direction_y = diry;
+    }
+
+    /** In one millisecond, what fraction of previous speed should be kept.
+        0.95 means that, in e.g. 16ms, pow(0.95,16)=0.44 indicates that the
+        new speed should be 0.44 * prev_speed + (1 - 0.44) * target_speed */
+    static final float SPEED_SMOOTHING = 0.95f;
+    /** Avoid absurdly large values. */
+    static final float SPEED_MAX = 4.f;
+    /** Make vertical sliders slower. The intention is to make the up/down
+        slider slower, as we have less visibility and do smaller movements in
+        that direction. */
+    static final float SPEED_VERTICAL_MULT = 0.5f;
+    /** Make horizontal sliders slower while ctrl is held (which typically
+        means movement happens by whole words instead of characters) */
+    static final float SPEED_WORD_MULT = 0.25f;
+    /** Speed above which to use SLIDING vibrations. */
+    static final float VIBRATION_SPEED_CUTOFF = 1.5f;
+    /** Time between two sliding events. */
+    static final long EVENT_INTERVAL_MS = 20;
+
+    public void onTouchMove(Pointer ptr, float x, float y)
+    {
+      // Start sliding only after the pointer has travelled an other distance.
+      // This allows to trigger the slider movements only once with a short
+      // swipe.
+      float travelled = Math.abs(x - last_x) + Math.abs(y - last_y);
+      if (last_move_ms == -1)
+      {
+        if (travelled < (_config.swipe_dist_px + _config.slide_step_px))
+          return;
+        last_move_ms = System.currentTimeMillis();
+      }
+      float current_speed = speed / _config.slide_step_px;
+      if (slider.isVertical()) {
+        d += (y - last_y) * current_speed * direction_y * SPEED_VERTICAL_MULT;
+      } else {
+        if (ptr.modifiers.has(KeyValue.Modifier.CTRL))
+          current_speed *= SPEED_WORD_MULT;
+        d += (x - last_x) * current_speed * direction_x;
+      }
+
+      update_speed(travelled, x, y);
+      // Send an event when [abs(d)] exceeds [1] throttled by [EVENT_INTERVAL_MS].
+      int d_ = (int)d;
+      if (d_ != 0 && last_move_ms - last_event_ms >= EVENT_INTERVAL_MS)
+      {
+        d -= d_;
+        last_event_ms = last_move_ms;
+        VibratorCompat.Mode mode =
+          (speed > VIBRATION_SPEED_CUTOFF) ?
+          VibratorCompat.Mode.SLIDING : VibratorCompat.Mode.TAP;
+        _handler.onPointerHold(KeyValue.sliderKey(slider, d_), ptr.modifiers, mode);
+      }
+    }
+
+    /** Handle a sliding pointer going up. Latched modifiers are not
+        cleared to allow easy adjustments to the cursors. The pointer is
+        cancelled. */
+    public void onTouchUp(Pointer ptr)
+    {
+      removePtr(ptr);
+      _handler.onPointerFlagsChanged(false);
+    }
+
+    /** [speed] is computed from the elapsed time and distance traveled
+        between two move events. Exponential smoothing is used to smooth out
+        the noise. Sets [last_move_ms] and [last_pos]. */
+    void update_speed(float travelled, float x, float y)
+    {
+      long now = System.currentTimeMillis();
+      float delta_ms = (float)(now - last_move_ms);
+      float instant_speed = Math.min(SPEED_MAX, travelled / delta_ms + 1.f);
+      speed = speed + (instant_speed - speed) * (1 - (float)Math.pow(SPEED_SMOOTHING, delta_ms));
+      last_move_ms = now;
+      last_x = x;
+      last_y = y;
+    }
+  }
+
+  /** Represent modifiers currently activated.
+      Sorted in the order they should be evaluated. */
+  public static final class Modifiers
+  {
+    private final KeyValue[] _mods;
+    private final int _size;
+
+    private Modifiers(KeyValue[] m, int s)
+    {
+      _mods = m; _size = s;
+    }
+
+    public KeyValue get(int i) { return _mods[_size - 1 - i]; }
+    public int size() { return _size; }
+    public boolean has(KeyValue.Modifier m)
+    {
+      for (int i = 0; i < _size; i++)
+      {
+        KeyValue kv = _mods[i];
+        switch (kv.getKind())
+        {
+          case Modifier:
+            if (kv.getModifier().equals(m))
+              return true;
+        }
+      }
+      return false;
+    }
+
+    /** Return a copy of this object with an extra modifier added. */
+    public Modifiers with_extra_mod(KeyValue m)
+    {
+      KeyValue[] newmods = Arrays.copyOf(_mods, _size + 1);
+      newmods[_size] = m;
+      return ofArray(newmods, newmods.length);
+    }
+
+    /** Returns the activated modifiers that are not in [m2]. */
+    public Iterator<KeyValue> diff(Modifiers m2)
+    {
+      return new ModifiersDiffIterator(this, m2);
+    }
+
+    @Override
+    public int hashCode() { return Arrays.hashCode(_mods); }
+    @Override
+    public boolean equals(Object obj)
+    {
+      return Arrays.equals(_mods, ((Modifiers)obj)._mods);
+    }
+
+    public static final Modifiers EMPTY =
+      new Modifiers(new KeyValue[0], 0);
+
+    protected static Modifiers ofArray(KeyValue[] mods, int size)
+    {
+      // Sort and remove duplicates and nulls.
+      if (size > 1)
+      {
+        Arrays.sort(mods, 0, size);
+        int j = 0;
+        for (int i = 0; i < size; i++)
+        {
+          KeyValue m = mods[i];
+          if (m != null && (i + 1 >= size || m != mods[i + 1]))
+          {
+            mods[j] = m;
+            j++;
+          }
+        }
+        size = j;
+      }
+      return new Modifiers(mods, size);
+    }
+
+    /** Returns modifiers that are in [m1_] but not in [m2_]. */
+    static final class ModifiersDiffIterator
+        implements Iterator<KeyValue>
+    {
+      Modifiers m1;
+      int i1 = 0;
+      Modifiers m2;
+      int i2 = 0;
+
+      public ModifiersDiffIterator(Modifiers m1_, Modifiers m2_)
+      {
+        m1 = m1_;
+        m2 = m2_;
+        advance();
+      }
+
+      public boolean hasNext()
+      {
+        return i1 < m1._size;
+      }
+
+      public KeyValue next()
+      {
+        if (i1 >= m1._size)
+          throw new NoSuchElementException();
+        KeyValue m = m1._mods[i1];
+        i1++;
+        advance();
+        return m;
+      }
+
+      /** Advance to the next element if [i1] is not a valid element. The end
+          is reached when [i1 = m1.size()].  */
+      void advance()
+      {
+        while (i1 < m1.size())
+        {
+          KeyValue m = m1._mods[i1];
+          while (true)
+          {
+            if (i2 >= m2._size)
+              return;
+            int d = m.compareTo(m2._mods[i2]);
+            if (d < 0)
+              return;
+            i2++;
+            if (d == 0)
+              break;
+          }
+          i1++;
+        }
+      }
+    }
+  }
+
+  public interface IPointerEventHandler
+  {
+    /** Key can be modified or removed by returning [null]. */
+    public KeyValue modifyKey(KeyValue k, Modifiers mods);
+
+    /** A key is pressed. [getModifiers()] is uptodate. Might be called after a
+        press or a swipe to a different value. Down events are not paired with
+        up events. */
+    public void onPointerDown(KeyValue k, boolean isSwipe);
+
+    /** Key is released. [k] is the key that was returned by
+        [modifySelectedKey] or [modifySelectedKey]. */
+    public void onPointerUp(KeyValue k, Modifiers mods);
+
+    /** Flags changed because latched or locked keys or cancelled pointers. */
+    public void onPointerFlagsChanged(boolean shouldVibrate);
+
+    /** Key is repeating. */
+    public void onPointerHold(KeyValue k, Modifiers mods, VibratorCompat.Mode vibrateStrength);
+  }
+}
+
+========== CURRENT: TapGeometry.java ==========
+package juloo.keyboard2;
+
+import android.view.KeyEvent;
+import java.util.List;
+
+/**
+ * Snapshot of the rendered key grid in key-width units, handed to a host
+ * {@link Keyboard2View.TapResolver}. Local addition, not upstream.
+ *
+ * <p>The origin is the top-left corner of the first row; x and y are both
+ * divided by the rendered key width so a value of 1 is one standard key. The
+ * snapshot is rebuilt whenever the layout or the measured geometry changes and
+ * carries a {@link #signature} that identifies the layout's key structure
+ * (rows, relative widths and heights, roles) but not its pixel size, so a
+ * resize keeps the signature and an edit to the keys changes it.
+ */
+public final class TapGeometry
+{
+  /** A key the host never corrects: Enter, arrows, modifiers, actions. */
+  public static final int ROLE_OTHER = 0;
+  /** A plain character. */
+  public static final int ROLE_CHAR = 1;
+  public static final int ROLE_SPACE = 2;
+  public static final int ROLE_ESC = 3;
+  public static final int ROLE_TAB = 4;
+  /** Never corrected, but the host reads it to recognise a take-back. */
+  public static final int ROLE_BACKSPACE = 5;
+
+  public final int keyCount;
+  public final float[] left;
+  public final float[] top;
+  public final float[] right;
+  public final float[] bottom;
+  /** Row index of each key, top row first. */
+  public final int[] row;
+  /** What each key's centre value is, one of the [ROLE_*] constants. */
+  public final int[] role;
+  /**
+   * Whether a tap may be corrected into or out of the key: characters, space,
+   * Esc and Tab. Enter, Backspace, arrows and modifiers never are.
+   */
+  public final boolean[] correctable;
+  /** Identifies the key structure this snapshot describes; never the pixel size. */
+  public final String signature;
+  /** Key objects by index, for the view to map an index back to a key. */
+  final KeyboardData.Key[] keys;
+
+  TapGeometry(int keyCount, float[] left, float[] top, float[] right,
+      float[] bottom, int[] row, int[] role, String signature,
+      KeyboardData.Key[] keys)
+  {
+    this.keyCount = keyCount;
+    this.left = left;
+    this.top = top;
+    this.right = right;
+    this.bottom = bottom;
+    this.row = row;
+    this.role = role;
+    this.signature = signature;
+    this.keys = keys;
+    correctable = new boolean[keyCount];
+    for (int i = 0; i < keyCount; i++)
+      correctable[i] = isCorrectableRole(role[i]);
+  }
+
+  /** Test and host-side constructor with no key objects. */
+  public TapGeometry(float[] left, float[] top, float[] right, float[] bottom,
+      int[] row, int[] role, String signature)
+  {
+    this(left.length, left, top, right, bottom, row, role, signature,
+        new KeyboardData.Key[left.length]);
+  }
+
+  /** Whether a key of [role] takes part in tap correction. */
+  public static boolean isCorrectableRole(int role)
+  {
+    return role == ROLE_CHAR || role == ROLE_SPACE || role == ROLE_ESC
+      || role == ROLE_TAB;
+  }
+
+  /** The role of a key whose centre value is [kv]. */
+  static int roleOf(KeyValue kv)
+  {
+    if (kv == null)
+      return ROLE_OTHER;
+    switch (kv.getKind())
+    {
+      case Char:
+        return kv.getChar() == ' ' ? ROLE_SPACE : ROLE_CHAR;
+      case Editing:
+        switch (kv.getEditing())
+        {
+          case SPACE_BAR: return ROLE_SPACE;
+          case BACKSPACE: return ROLE_BACKSPACE;
+          default: return ROLE_OTHER;
+        }
+      case Keyevent:
+        switch (kv.getKeyevent())
+        {
+          case KeyEvent.KEYCODE_ESCAPE: return ROLE_ESC;
+          case KeyEvent.KEYCODE_TAB: return ROLE_TAB;
+          case KeyEvent.KEYCODE_DEL: return ROLE_BACKSPACE;
+          default: return ROLE_OTHER;
+        }
+      default:
+        return ROLE_OTHER;
+    }
+  }
+
+  public float centerX(int i) { return (left[i] + right[i]) * 0.5f; }
+  public float centerY(int i) { return (top[i] + bottom[i]) * 0.5f; }
+  public float width(int i) { return right[i] - left[i]; }
+  public float height(int i) { return bottom[i] - top[i]; }
+
+  public boolean contains(int i, float x, float y)
+  {
+    return x >= left[i] && x < right[i] && y >= top[i] && y < bottom[i];
+  }
+
+  /** Index of [key], or -1. */
+  int indexOf(KeyboardData.Key key)
+  {
+    for (int i = 0; i < keyCount; i++)
+      if (keys[i] == key)
+        return i;
+    return -1;
+  }
+
+  /**
+   * Builds the snapshot from a layout and its rendered metrics. Rows are
+   * placed as [Keyboard2View] draws them: a row's shift is empty space above
+   * its keys, a key's shift is empty space to its left.
+   */
+  static TapGeometry of(KeyboardData keyboard, float rowHeightPx, float keyWidthPx)
+  {
+    int n = 0;
+    for (KeyboardData.Row r : keyboard.rows)
+      n += r.keys.size();
+    float[] left = new float[n], top = new float[n], right = new float[n],
+      bottom = new float[n];
+    int[] row = new int[n];
+    int[] role = new int[n];
+    KeyboardData.Key[] keys = new KeyboardData.Key[n];
+    float rowHeight = rowHeightPx / keyWidthPx;
+    float y = 0f;
+    int i = 0;
+    // Hashes only the layout's own units, never the pixel metrics, so the
+    // signature survives a resize.
+    long hash = 17;
+    List<KeyboardData.Row> rows = keyboard.rows;
+    for (int ri = 0; ri < rows.size(); ri++)
+    {
+      KeyboardData.Row r = rows.get(ri);
+      float rowTop = y + r.shift * rowHeight;
+      float rowBottom = rowTop + r.height * rowHeight;
+      hash = hash * 31 + r.keys.size();
+      hash = hash * 31 + Float.floatToIntBits(r.shift);
+      hash = hash * 31 + Float.floatToIntBits(r.height);
+      float x = 0f;
+      for (KeyboardData.Key k : r.keys)
+      {
+        float xLeft = x + k.shift;
+        float xRight = xLeft + k.width;
+        left[i] = xLeft; right[i] = xRight; top[i] = rowTop; bottom[i] = rowBottom;
+        row[i] = ri;
+        keys[i] = k;
+        role[i] = roleOf(k.keys[0]);
+        hash = hash * 31 + Float.floatToIntBits(k.shift);
+        hash = hash * 31 + Float.floatToIntBits(k.width);
+        hash = hash * 31 + role[i];
+        x = xRight;
+        i++;
+      }
+      y = rowBottom;
+    }
+    String signature = n + ":" + rows.size() + ":" + Long.toHexString(hash);
+    return new TapGeometry(n, left, top, right, bottom, row, role, signature, keys);
+  }
+}
+
+========== CURRENT: Theme.java ==========
+package juloo.keyboard2;
+
+import android.content.Context;
+import android.content.res.TypedArray;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.util.AttributeSet;
+
+public final class Theme
+{
+  // Key colors
+  public final int colorKeyboard;
+  public final int colorKey;
+  public final int colorKeyActivated;
+  public final int colorKeyAction;
+  public final int colorKeySpaceBar;
+  public final int colorKeyFunction;
+
+  // Optional keyboard background gradient (upstream)
+  public final boolean hasKeyboardGradient;
+  public final int keyboardGradientStart;
+  public final int keyboardGradientEnd;
+
+  // Label colors
+  public final int lockedColor;
+  public final int activatedColor;
+  public final int pressedColor;
+  public final int labelColor;
+  public final int subLabelColor;
+  public final int secondaryLabelColor;
+  public final int greyedLabelColor;
+  public final int actionLabelColor;
+  public final int actionSubLabelColor;
+  public final int actionSecondaryLabelColor;
+  public final int actionGreyedLabelColor;
+  public final int functionLabelColor;
+  public final int functionSubLabelColor;
+  public final int functionSecondaryLabelColor;
+  public final int functionGreyedLabelColor;
+
+  // Keycap vertical shading & indicator strip (Termux Launcher)
+  public final int[] indicatorColors;
+  public final int keyGradientTopOverlay;
+  public final int keyGradientBottomOverlay;
+
+  // Key borders
+  public final float keyBorderRadius;
+  public final float keyBorderWidth;
+  public final float keyBorderWidthActivated;
+  public final float keyBorderWidthAction;
+  public final float keyBorderWidthSpaceBar;
+  public final int keyBorderColorLeft;
+  public final int keyBorderColorTop;
+  public final int keyBorderColorRight;
+  public final int keyBorderColorBottom;
+  public final float opacity;
+
+  // System IME navigation bar (upstream)
+  public final int colorNavBar;
+  public final boolean isLightNavBar;
+
+  public Theme(Context context, Palette palette)
+  {
+    getKeyFont(context);
+    hasKeyboardGradient = false;
+    keyboardGradientStart = 0;
+    keyboardGradientEnd = 0;
+    colorNavBar = palette.keyboardBackground;
+    isLightNavBar = false;
+
+    colorKeyboard = palette.keyboardBackground;
+    colorKey = palette.keyBackground;
+    colorKeyActivated = palette.activatedKeyBackground;
+    colorKeyAction = palette.actionKeyBackground;
+    colorKeySpaceBar = palette.spaceBarBackground;
+    colorKeyFunction = palette.functionKeyBackground;
+    labelColor = palette.labelColor;
+    subLabelColor = palette.subLabelColor;
+    secondaryLabelColor = adjustLight(palette.labelColor, palette.secondaryDimming);
+    greyedLabelColor = adjustLight(palette.labelColor, palette.greyedDimming);
+    actionLabelColor = palette.actionLabelColor;
+    actionSubLabelColor = palette.actionSubLabelColor;
+    actionSecondaryLabelColor = adjustLight(palette.actionLabelColor, palette.secondaryDimming);
+    actionGreyedLabelColor = adjustLight(palette.actionLabelColor, palette.greyedDimming);
+    functionLabelColor = palette.functionLabelColor;
+    functionSubLabelColor = palette.functionLabelColor;
+    functionSecondaryLabelColor = adjustLight(palette.functionLabelColor, palette.secondaryDimming);
+    functionGreyedLabelColor = adjustLight(palette.functionLabelColor, palette.greyedDimming);
+    indicatorColors = palette.indicatorColors;
+    keyGradientTopOverlay = palette.keyGradientTopOverlay;
+    keyGradientBottomOverlay = palette.keyGradientBottomOverlay;
+    activatedColor = palette.activatedLabelColor;
+    pressedColor = palette.pressedLabelColor;
+    lockedColor = palette.lockedModifierColor;
+    keyBorderRadius = palette.borderRadius;
+    keyBorderWidth = palette.borderEnabled ? palette.borderWidth : 0f;
+    keyBorderWidthActivated = keyBorderWidth;
+    keyBorderWidthAction = keyBorderWidth;
+    keyBorderWidthSpaceBar = keyBorderWidth;
+    keyBorderColorLeft = palette.borderColor;
+    keyBorderColorTop = palette.borderColor;
+    keyBorderColorRight = palette.borderColor;
+    keyBorderColorBottom = palette.borderColor;
+    opacity = palette.opacity;
+  }
+
+  public Theme(Context context, AttributeSet attrs)
+  {
+    getKeyFont(context);
+    TypedArray s = context.getTheme().obtainStyledAttributes(attrs, R.styleable.keyboard, 0, 0);
+    hasKeyboardGradient = s.hasValue(R.styleable.keyboard_keyboardGradientStart)
+        && s.hasValue(R.styleable.keyboard_keyboardGradientEnd);
+    keyboardGradientStart = s.getColor(R.styleable.keyboard_keyboardGradientStart, 0);
+    keyboardGradientEnd = s.getColor(R.styleable.keyboard_keyboardGradientEnd, 0);
+    colorKeyboard = s.getColor(R.styleable.keyboard_colorKeyboard, 0xFF1B1B1B);
+    colorKey = s.getColor(R.styleable.keyboard_colorKey, 0);
+    colorKeyActivated = s.getColor(R.styleable.keyboard_colorKeyActivated, 0);
+    colorKeyAction = s.getColor(R.styleable.keyboard_colorKeyAction, colorKey);
+    colorKeySpaceBar = s.getColor(R.styleable.keyboard_colorKeySpaceBar, colorKey);
+    colorKeyFunction = colorKeyAction;
+    colorNavBar = s.getColor(R.styleable.keyboard_navigationBarColor, 0);
+    isLightNavBar = s.getBoolean(R.styleable.keyboard_windowLightNavigationBar, false);
+
+    labelColor = s.getColor(R.styleable.keyboard_colorLabel, 0);
+    activatedColor = s.getColor(R.styleable.keyboard_colorLabelActivated, 0);
+    pressedColor = s.getColor(R.styleable.keyboard_colorLabelPressed, labelColor);
+    lockedColor = s.getColor(R.styleable.keyboard_colorLabelLocked, 0);
+    subLabelColor = s.getColor(R.styleable.keyboard_colorSubLabel, 0);
+    float secDim = s.getFloat(R.styleable.keyboard_secondaryDimming, 0.25f);
+    float greyDim = s.getFloat(R.styleable.keyboard_greyedDimming, 0.5f);
+    secondaryLabelColor = adjustLight(labelColor, secDim);
+    greyedLabelColor = adjustLight(labelColor, greyDim);
+
+    actionLabelColor = labelColor;
+    actionSubLabelColor = subLabelColor;
+    actionSecondaryLabelColor = secondaryLabelColor;
+    actionGreyedLabelColor = greyedLabelColor;
+    functionLabelColor = labelColor;
+    functionSubLabelColor = subLabelColor;
+    functionSecondaryLabelColor = secondaryLabelColor;
+    functionGreyedLabelColor = greyedLabelColor;
+
+    // Subtle top-to-bottom glass sheen matching Termux Launcher's keycap gradient
+    indicatorColors = null;
+    keyGradientTopOverlay = 0x14FFFFFF;
+    keyGradientBottomOverlay = 0x10000000;
+    opacity = 1.0f;
+
+    keyBorderRadius = s.getDimension(R.styleable.keyboard_keyBorderRadius, 0);
+    keyBorderWidth = s.getDimension(R.styleable.keyboard_keyBorderWidth, 0);
+    keyBorderWidthActivated = s.getDimension(R.styleable.keyboard_keyBorderWidthActivated, 0);
+    keyBorderWidthAction = s.getDimension(R.styleable.keyboard_keyBorderWidthAction, 0);
+    keyBorderWidthSpaceBar = s.getDimension(R.styleable.keyboard_keyBorderWidthSpaceBar, 0);
+    keyBorderColorLeft = s.getColor(R.styleable.keyboard_keyBorderColorLeft, colorKey);
+    keyBorderColorTop = s.getColor(R.styleable.keyboard_keyBorderColorTop, colorKey);
+    keyBorderColorRight = s.getColor(R.styleable.keyboard_keyBorderColorRight, colorKey);
+    keyBorderColorBottom = s.getColor(R.styleable.keyboard_keyBorderColorBottom, colorKey);
+    s.recycle();
+  }
+
+  /** Interpolate the 'value' component toward its opposite by 'alpha'. */
+  static int adjustLight(int color, float alpha)
+  {
+    float[] hsv = new float[3];
+    Color.colorToHSV(color, hsv);
+    float v = hsv[2];
+    hsv[2] = alpha - (2 * alpha - 1) * v;
+    return Color.HSVToColor(Color.alpha(color), hsv);
+  }
+
+  static int multiplyAlpha(int alpha, float opacity)
+  {
+    return Math.max(0, Math.min(255, Math.round(alpha * opacity)));
+  }
+
+  Paint initIndicationPaint(Paint.Align align, Typeface font)
+  {
+    Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    paint.setTextAlign(align);
+    if (font != null)
+      paint.setTypeface(font);
+    return paint;
+  }
+
+  static Typeface _key_font = null;
+
+  public static synchronized Typeface getKeyFont(Context context)
+  {
+    if (_key_font == null)
+      _key_font = Typeface.createFromAsset(context.getAssets(), "special_font.ttf");
+    return _key_font;
+  }
+
+  public static final class Palette
+  {
+    public final int keyboardBackground;
+    public final int keyBackground;
+    public final int actionKeyBackground;
+    public final int spaceBarBackground;
+    public final int activatedKeyBackground;
+    public final int labelColor;
+    public final int subLabelColor;
+    public final int activatedLabelColor;
+    public final int pressedLabelColor;
+    public final int lockedModifierColor;
+    public final int borderColor;
+    public final boolean borderEnabled;
+    public final float borderWidth;
+    public final float borderRadius;
+    public final float opacity;
+    public final float secondaryDimming;
+    public final float greyedDimming;
+    public final int actionLabelColor;
+    public final int actionSubLabelColor;
+    public final int[] indicatorColors;
+    public final int keyGradientTopOverlay;
+    public final int keyGradientBottomOverlay;
+    public final int functionKeyBackground;
+    public final int functionLabelColor;
+
+    public Palette(int keyboardBackground, int keyBackground,
+        int actionKeyBackground, int spaceBarBackground,
+        int activatedKeyBackground, int labelColor, int subLabelColor,
+        int activatedLabelColor, int pressedLabelColor,
+        int lockedModifierColor, int borderColor, boolean borderEnabled,
+        float borderWidth, float borderRadius, float opacity,
+        float secondaryDimming, float greyedDimming,
+        int actionLabelColor, int actionSubLabelColor, int[] indicatorColors,
+        int keyGradientTopOverlay, int keyGradientBottomOverlay,
+        int functionKeyBackground, int functionLabelColor)
+    {
+      this.keyboardBackground = keyboardBackground;
+      this.keyBackground = keyBackground;
+      this.actionKeyBackground = actionKeyBackground;
+      this.spaceBarBackground = spaceBarBackground;
+      this.activatedKeyBackground = activatedKeyBackground;
+      this.labelColor = labelColor;
+      this.subLabelColor = subLabelColor;
+      this.activatedLabelColor = activatedLabelColor;
+      this.pressedLabelColor = pressedLabelColor;
+      this.lockedModifierColor = lockedModifierColor;
+      this.borderColor = borderColor;
+      this.borderEnabled = borderEnabled;
+      this.borderWidth = borderWidth;
+      this.borderRadius = borderRadius;
+      this.opacity = opacity;
+      this.secondaryDimming = secondaryDimming;
+      this.greyedDimming = greyedDimming;
+      this.actionLabelColor = actionLabelColor;
+      this.actionSubLabelColor = actionSubLabelColor;
+      this.indicatorColors = indicatorColors == null ? null : indicatorColors.clone();
+      this.keyGradientTopOverlay = keyGradientTopOverlay;
+      this.keyGradientBottomOverlay = keyGradientBottomOverlay;
+      this.functionKeyBackground = functionKeyBackground;
+      this.functionLabelColor = functionLabelColor;
+    }
+  }
+
+  public static final class Computed
+  {
+    public final float vertical_margin;
+    public final float horizontal_margin;
+    public final float margin_top;
+    public final float margin_left;
+    public final float row_height;
+    public final Paint keyboard_background_paint;
+    public final Paint indication_paint;
+
+    public final Key key;
+    public final Key key_activated;
+    public final Key key_action;
+    public final Key key_function;
+    public final Key key_space_bar;
+    public final Key key_suggestion;
+
+    public Computed(Theme theme, Config config, float keyWidth, KeyboardData layout)
+    {
+      this(theme, config, keyWidth, layout,
+          Math.min(config.keyboard_rows_height_pixels,
+              (config.screenHeightPixels - config.keyboard_rows_height_pixels) / layout.keysHeight),
+          1f, -1f, -1f);
+    }
+
+    public Computed(Theme theme, Config config, float keyWidth,
+        KeyboardData layout, float rowHeight, float keyMarginScale,
+        float keyCornerRadiusOverridePx, float keyOpacityOverride)
+    {
+      row_height = rowHeight;
+      vertical_margin = config.key_vertical_margin * keyMarginScale * row_height;
+      horizontal_margin = config.key_horizontal_margin * keyMarginScale * keyWidth;
+      margin_top = config.marginTop + vertical_margin / 2f;
+      margin_left = horizontal_margin / 2f;
+      keyboard_background_paint = init_keyboard_background_paint(theme,
+          margin_top + row_height * layout.keysHeight + config.margin_bottom);
+      key = new Key(theme, config, keyWidth, false, KeyboardData.Key.Role.Normal,
+          keyCornerRadiusOverridePx, keyOpacityOverride, false);
+      key_action = new Key(theme, config, keyWidth, false, KeyboardData.Key.Role.Action,
+          keyCornerRadiusOverridePx, keyOpacityOverride, false);
+      key_function = new Key(theme, config, keyWidth, false, KeyboardData.Key.Role.Action,
+          keyCornerRadiusOverridePx, keyOpacityOverride, true);
+      key_space_bar = new Key(theme, config, keyWidth, false, KeyboardData.Key.Role.Space_bar,
+          keyCornerRadiusOverridePx, keyOpacityOverride, false);
+      key_activated = new Key(theme, config, keyWidth, true, KeyboardData.Key.Role.Normal,
+          keyCornerRadiusOverridePx, keyOpacityOverride, false);
+      key_suggestion = new Key(theme, config, keyWidth, false, KeyboardData.Key.Role.Suggestion,
+          keyCornerRadiusOverridePx, keyOpacityOverride, false);
+      indication_paint = init_label_paint(config.labelFont);
+      indication_paint.setColor(theme.subLabelColor);
+    }
+
+    static Paint init_keyboard_background_paint(Theme theme, float height)
+    {
+      if (!theme.hasKeyboardGradient)
+        return null;
+      Paint p = new Paint();
+      p.setShader(new LinearGradient(
+          0, 0, 0, height,
+          theme.keyboardGradientStart,
+          theme.keyboardGradientEnd,
+          Shader.TileMode.CLAMP));
+      return p;
+    }
+
+    public static final class Key
+    {
+      public final Paint bg_paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+      public final boolean border_uniform;
+      final LinearGradient _bg_gradient;
+      private final Matrix _bg_gradient_matrix;
+      public final Paint border_left_paint;
+      public final Paint border_top_paint;
+      public final Paint border_right_paint;
+      public final Paint border_bottom_paint;
+      public final float border_width;
+      public final float border_radius;
+      public final int labelColor;
+      public final int subLabelColor;
+      public final int secondaryLabelColor;
+      public final int greyedLabelColor;
+      final Paint _label_paint;
+      final Paint _special_label_paint;
+      final Paint _sublabel_paint;
+      final Paint _special_sublabel_paint;
+      final Paint _symbol_label_paint;
+      final Paint _symbol_sublabel_paint;
+      final int _label_alpha_bits;
+      private final int _fill;
+      private final int _grad_top;
+      private final int _grad_bottom;
+      private final Matrix _override_gradient_matrix = new Matrix();
+      private int _override_gradient_color;
+      private LinearGradient _override_gradient;
+
+      public int fillAlpha() { return Color.alpha(_fill); }
+
+      public Key(Theme theme, Config config, float keyWidth, boolean activated,
+          KeyboardData.Key.Role role, float keyCornerRadiusOverridePx,
+          float keyOpacityOverride, boolean functionStyle)
+      {
+        border_radius = keyCornerRadiusOverridePx >= 0f
+            ? keyCornerRadiusOverridePx
+            : (config.borderConfig ? config.customBorderRadius * keyWidth : theme.keyBorderRadius);
+        int bg_color;
+        int alpha;
+        if (activated)
+        {
+          bg_color = theme.colorKeyActivated;
+          border_width = config.borderConfig ? config.customBorderLineWidth : theme.keyBorderWidthActivated;
+          alpha = config.keyActivatedOpacity;
+        }
+        else
+        {
+          switch (role)
+          {
+            case Action:
+              bg_color = functionStyle ? theme.colorKeyFunction : theme.colorKeyAction;
+              border_width = config.borderConfig ? config.customBorderLineWidth : theme.keyBorderWidthAction;
+              break;
+            case Space_bar:
+              bg_color = theme.colorKeySpaceBar;
+              border_width = config.borderConfig ? config.customBorderLineWidth : theme.keyBorderWidthSpaceBar;
+              break;
+            case Suggestion:
+              bg_color = Color.TRANSPARENT;
+              border_width = 0f;
+              break;
+            default:
+              bg_color = theme.colorKey;
+              border_width = config.borderConfig ? config.customBorderLineWidth : theme.keyBorderWidth;
+              break;
+          }
+          alpha = config.keyOpacity;
+        }
+
+        boolean actionRole = role == KeyboardData.Key.Role.Action && !functionStyle;
+        if (functionStyle)
+        {
+          labelColor = theme.functionLabelColor;
+          subLabelColor = theme.functionSubLabelColor;
+          secondaryLabelColor = theme.functionSecondaryLabelColor;
+          greyedLabelColor = theme.functionGreyedLabelColor;
+        }
+        else if (actionRole)
+        {
+          labelColor = theme.actionLabelColor;
+          subLabelColor = theme.actionSubLabelColor;
+          secondaryLabelColor = theme.actionSecondaryLabelColor;
+          greyedLabelColor = theme.actionGreyedLabelColor;
+        }
+        else
+        {
+          labelColor = theme.labelColor;
+          subLabelColor = theme.subLabelColor;
+          secondaryLabelColor = theme.secondaryLabelColor;
+          greyedLabelColor = theme.greyedLabelColor;
+        }
+
+        int fill;
+        if (keyOpacityOverride >= 0f && !activated && Color.alpha(bg_color) != 0)
+          fill = Color.argb(Math.round(255f * Math.min(1f, keyOpacityOverride)),
+              Color.red(bg_color), Color.green(bg_color), Color.blue(bg_color));
+        else
+          fill = withAlpha(bg_color, alpha, theme.opacity);
+        _fill = fill;
+        _grad_top = theme.keyGradientTopOverlay;
+        _grad_bottom = theme.keyGradientBottomOverlay;
+        bg_paint.setColor(fill);
+        if ((theme.keyGradientTopOverlay != 0 || theme.keyGradientBottomOverlay != 0)
+            && Color.alpha(fill) > 0)
+        {
+          _bg_gradient = new LinearGradient(0f, 0f, 0f, 1f,
+              compositeOver(theme.keyGradientTopOverlay, fill),
+              compositeOver(theme.keyGradientBottomOverlay, fill),
+              Shader.TileMode.CLAMP);
+          _bg_gradient_matrix = new Matrix();
+          bg_paint.setShader(_bg_gradient);
+        }
+        else
+        {
+          _bg_gradient = null;
+          _bg_gradient_matrix = null;
+        }
+
+        border_uniform = theme.keyBorderColorLeft == theme.keyBorderColorTop
+            && theme.keyBorderColorLeft == theme.keyBorderColorRight
+            && theme.keyBorderColorLeft == theme.keyBorderColorBottom;
+        border_left_paint = init_border_paint(theme, config.keyOpacity, border_width, theme.keyBorderColorLeft);
+        border_top_paint = init_border_paint(theme, config.keyOpacity, border_width, theme.keyBorderColorTop);
+        border_right_paint = init_border_paint(theme, config.keyOpacity, border_width, theme.keyBorderColorRight);
+        border_bottom_paint = init_border_paint(theme, config.keyOpacity, border_width, theme.keyBorderColorBottom);
+
+        _label_paint = init_label_paint(config.labelFont);
+        _special_label_paint = init_label_paint(_key_font);
+        _sublabel_paint = init_label_paint(config.labelFont);
+        _special_sublabel_paint = init_label_paint(_key_font);
+        Typeface symbolFont = config.symbolFont != null ? config.symbolFont : config.labelFont;
+        _symbol_label_paint = init_label_paint(symbolFont);
+        _symbol_sublabel_paint = init_label_paint(symbolFont);
+        _label_alpha_bits = (config.labelBrightness & 0xFF) << 24;
+      }
+
+      public void positionGradient(float y, float keyH)
+      {
+        if (_bg_gradient == null)
+          return;
+        _bg_gradient_matrix.setScale(1f, Math.max(1f, keyH));
+        _bg_gradient_matrix.postTranslate(0f, y);
+        _bg_gradient.setLocalMatrix(_bg_gradient_matrix);
+      }
+
+      public void applyOverrideFill(Paint paint, int overrideColor, float y, float keyH)
+      {
+        int fill = Color.argb(Color.alpha(_fill), Color.red(overrideColor),
+            Color.green(overrideColor), Color.blue(overrideColor));
+        paint.setColor(fill);
+        if ((_grad_top != 0 || _grad_bottom != 0) && Color.alpha(fill) > 0)
+        {
+          if (_override_gradient == null || _override_gradient_color != overrideColor)
+          {
+            _override_gradient_color = overrideColor;
+            _override_gradient = new LinearGradient(0f, 0f, 0f, 1f,
+                compositeOver(_grad_top, fill), compositeOver(_grad_bottom, fill),
+                Shader.TileMode.CLAMP);
+          }
+          _override_gradient_matrix.setScale(1f, Math.max(1f, keyH));
+          _override_gradient_matrix.postTranslate(0f, y);
+          _override_gradient.setLocalMatrix(_override_gradient_matrix);
+          paint.setShader(_override_gradient);
+        }
+        else
+          paint.setShader(null);
+      }
+
+      public Paint label_paint(boolean special_font, CharSequence label, int color, float text_size)
+      {
+        Paint p = pick(LabelFace.of(special_font, label), _special_label_paint,
+            _symbol_label_paint, _label_paint);
+        p.setColor((color & 0x00FFFFFF) | _label_alpha_bits);
+        p.setTextSize(text_size);
+        return p;
+      }
+
+      public Paint label_paint(boolean special_font, int color, float text_size)
+      {
+        return label_paint(special_font, "", color, text_size);
+      }
+
+      private static Paint pick(LabelFace face, Paint key, Paint symbol, Paint text)
+      {
+        switch (face)
+        {
+          case KEY: return key;
+          case SYMBOL: return symbol;
+          default: return text;
+        }
+      }
+
+      public Paint sublabel_paint(boolean special_font, CharSequence label, int color,
+          float text_size, Paint.Align align)
+      {
+        Paint p = pick(LabelFace.of(special_font, label), _special_sublabel_paint,
+            _symbol_sublabel_paint, _sublabel_paint);
+        p.setColor((color & 0x00FFFFFF) | _label_alpha_bits);
+        p.setTextSize(text_size);
+        p.setTextAlign(align);
+        return p;
+      }
+
+      public Paint sublabel_paint(boolean special_font, int color, float text_size, Paint.Align align)
+      {
+        return sublabel_paint(special_font, "", color, text_size, align);
+      }
+    }
+
+    static Paint init_border_paint(Theme theme, int alpha, float width, int color)
+    {
+      Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+      p.setStyle(Paint.Style.STROKE);
+      p.setStrokeWidth(width);
+      p.setColor(withAlpha(color, alpha, theme.opacity));
+      return p;
+    }
+
+    static int withAlpha(int color, int alpha, float opacity)
+    {
+      int resultAlpha = multiplyAlpha(Color.alpha(color), alpha / 255f * opacity);
+      return Color.argb(resultAlpha, Color.red(color), Color.green(color), Color.blue(color));
+    }
+
+    static int compositeOver(int overlay, int base)
+    {
+      if (overlay == 0)
+        return base;
+      float oa = Color.alpha(overlay) / 255f;
+      float ba = Color.alpha(base) / 255f;
+      float outA = oa + ba * (1f - oa);
+      if (outA <= 0f)
+        return Color.TRANSPARENT;
+      int r = Math.round((Color.red(overlay) * oa + Color.red(base) * ba * (1f - oa)) / outA);
+      int g = Math.round((Color.green(overlay) * oa + Color.green(base) * ba * (1f - oa)) / outA);
+      int b = Math.round((Color.blue(overlay) * oa + Color.blue(base) * ba * (1f - oa)) / outA);
+      return Color.argb(Math.round(outA * 255f), r, g, b);
+    }
+
+    static Paint init_label_paint(Typeface font)
+    {
+      Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+      p.setTextAlign(Paint.Align.CENTER);
+      if (font != null)
+        p.setTypeface(font);
+      return p;
+    }
+  }
+}
+
+========== UPSTREAM: Theme.java ==========
+package juloo.keyboard2;
+
+import android.content.Context;
+import android.content.res.TypedArray;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.util.AttributeSet;
+
+public class Theme
+{
+  // Key colors
+  public final int colorKey;
+  public final int colorKeyActivated;
+  public final int colorKeyAction;
+  public final int colorKeySpaceBar;
+
+  // Optional keyboard background gradient
+  public final boolean hasKeyboardGradient;
+  public final int keyboardGradientStart;
+  public final int keyboardGradientEnd;
+
+  // Label colors
+  public final int lockedColor;
+  public final int activatedColor;
+  public final int pressedColor;
+  public final int labelColor;
+  public final int subLabelColor;
+  public final int secondaryLabelColor;
+  public final int greyedLabelColor;
+
+  // Key borders
+  public final float keyBorderRadius;
+  public final float keyBorderWidth;
+  public final float keyBorderWidthActivated;
+  public final float keyBorderWidthAction;
+  public final float keyBorderWidthSpaceBar;
+  public final int keyBorderColorLeft;
+  public final int keyBorderColorTop;
+  public final int keyBorderColorRight;
+  public final int keyBorderColorBottom;
+
+  public final int colorNavBar;
+  public final boolean isLightNavBar;
+
+  public Theme(Context context, AttributeSet attrs)
+  {
+    getKeyFont(context); // _key_font will be accessed
+    TypedArray s = context.getTheme().obtainStyledAttributes(attrs, R.styleable.keyboard, 0, 0);
+    hasKeyboardGradient = s.hasValue(R.styleable.keyboard_keyboardGradientStart) && s.hasValue(R.styleable.keyboard_keyboardGradientEnd);
+    keyboardGradientStart = s.getColor(R.styleable.keyboard_keyboardGradientStart, 0);
+    keyboardGradientEnd = s.getColor(R.styleable.keyboard_keyboardGradientEnd, 0);
+    colorKey = s.getColor(R.styleable.keyboard_colorKey, 0);
+    colorKeyActivated = s.getColor(R.styleable.keyboard_colorKeyActivated, 0);
+    colorKeyAction = s.getColor(R.styleable.keyboard_colorKeyAction, colorKey);
+    colorKeySpaceBar = s.getColor(R.styleable.keyboard_colorKeySpaceBar, colorKey);
+    // colorKeyboard = s.getColor(R.styleable.keyboard_colorKeyboard, 0);
+    colorNavBar = s.getColor(R.styleable.keyboard_navigationBarColor, 0);
+    isLightNavBar = s.getBoolean(R.styleable.keyboard_windowLightNavigationBar, false);
+    labelColor = s.getColor(R.styleable.keyboard_colorLabel, 0);
+    activatedColor = s.getColor(R.styleable.keyboard_colorLabelActivated, 0);
+    pressedColor = s.getColor(R.styleable.keyboard_colorLabelPressed, labelColor);
+    lockedColor = s.getColor(R.styleable.keyboard_colorLabelLocked, 0);
+    subLabelColor = s.getColor(R.styleable.keyboard_colorSubLabel, 0);
+    secondaryLabelColor = adjustLight(labelColor,
+        s.getFloat(R.styleable.keyboard_secondaryDimming, 0.25f));
+    greyedLabelColor = adjustLight(labelColor,
+        s.getFloat(R.styleable.keyboard_greyedDimming, 0.5f));
+    keyBorderRadius = s.getDimension(R.styleable.keyboard_keyBorderRadius, 0);
+    keyBorderWidth = s.getDimension(R.styleable.keyboard_keyBorderWidth, 0);
+    keyBorderWidthActivated = s.getDimension(R.styleable.keyboard_keyBorderWidthActivated, 0);
+    keyBorderWidthAction = s.getDimension(R.styleable.keyboard_keyBorderWidthAction, 0);
+    keyBorderWidthSpaceBar = s.getDimension(R.styleable.keyboard_keyBorderWidthSpaceBar, 0);
+    keyBorderColorLeft = s.getColor(R.styleable.keyboard_keyBorderColorLeft, colorKey);
+    keyBorderColorTop = s.getColor(R.styleable.keyboard_keyBorderColorTop, colorKey);
+    keyBorderColorRight = s.getColor(R.styleable.keyboard_keyBorderColorRight, colorKey);
+    keyBorderColorBottom = s.getColor(R.styleable.keyboard_keyBorderColorBottom, colorKey);
+    s.recycle();
+  }
+
+  /** Interpolate the 'value' component toward its opposite by 'alpha'. */
+  static int adjustLight(int color, float alpha)
+  {
+    float[] hsv = new float[3];
+    Color.colorToHSV(color, hsv);
+    float v = hsv[2];
+    hsv[2] = alpha - (2 * alpha - 1) * v;
+    return Color.HSVToColor(hsv);
+  }
+
+  Paint initIndicationPaint(Paint.Align align, Typeface font)
+  {
+    Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    paint.setTextAlign(align);
+    if (font != null)
+      paint.setTypeface(font);
+    return (paint);
+  }
+
+  static Typeface _key_font = null;
+
+  static public Typeface getKeyFont(Context context)
+  {
+    if (_key_font == null)
+      _key_font = Typeface.createFromAsset(context.getAssets(), "special_font.ttf");
+    return _key_font;
+  }
+
+  public static final class Computed
+  {
+    public final float vertical_margin;
+    public final float horizontal_margin;
+    public final float margin_top;
+    public final float margin_left;
+    public final float row_height;
+    public final Paint keyboard_background_paint;
+    public final Paint indication_paint;
+
+    public final Key key;
+    public final Key key_activated;
+    public final Key key_action;
+    public final Key key_space_bar;
+    public final Key key_suggestion;
+
+    public Computed(Theme theme, Config config, float keyWidth, KeyboardData layout)
+    {
+      // Make sure that the layout isn't higher than the screen. Take the
+      // height of the candidates view into account.
+      row_height = Math.min(config.keyboard_rows_height_pixels,
+          (config.screenHeightPixels - config.keyboard_rows_height_pixels) / layout.keysHeight);
+      vertical_margin = config.key_vertical_margin * row_height;
+      horizontal_margin = config.key_horizontal_margin * keyWidth;
+      // Add half of the key margin on the left and on the top as it's also
+      // added on the right and on the bottom of every keys.
+      margin_top = config.marginTop + vertical_margin / 2;
+      margin_left = horizontal_margin / 2;
+      keyboard_background_paint = init_keyboard_background_paint(theme, margin_top + row_height * layout.keysHeight + config.margin_bottom);
+      key = new Key(theme, config, keyWidth, false, KeyboardData.Key.Role.Normal);
+      key_action = new Key(theme, config, keyWidth, false, KeyboardData.Key.Role.Action);
+      key_space_bar = new Key(theme, config, keyWidth, false, KeyboardData.Key.Role.Space_bar);
+      key_activated = new Key(theme, config, keyWidth, true, KeyboardData.Key.Role.Normal);
+      key_suggestion = new Key(theme, config, keyWidth, false, KeyboardData.Key.Role.Suggestion);
+      indication_paint = init_label_paint(config, null);
+      indication_paint.setColor(theme.subLabelColor);
+    }
+
+    static Paint init_keyboard_background_paint(Theme theme, float height)
+    {
+      if (!theme.hasKeyboardGradient)
+        return null;
+
+      Paint p = new Paint();
+      p.setShader(new LinearGradient(
+              0,
+              0,
+              0,
+              height,
+              theme.keyboardGradientStart,
+              theme.keyboardGradientEnd,
+              Shader.TileMode.CLAMP));
+      return p;
+    }
+
+    public static final class Key
+    {
+      public final Paint bg_paint = new Paint();
+      public final Paint border_left_paint;
+      public final Paint border_top_paint;
+      public final Paint border_right_paint;
+      public final Paint border_bottom_paint;
+      public final float border_width;
+      public final float border_radius;
+      final Paint _label_paint;
+      final Paint _special_label_paint;
+      final Paint _sublabel_paint;
+      final Paint _special_sublabel_paint;
+      final int _label_alpha_bits;
+
+      public Key(Theme theme, Config config, float keyWidth, boolean activated,
+          KeyboardData.Key.Role role)
+      {
+        border_radius = config.borderConfig ? config.customBorderRadius * keyWidth : theme.keyBorderRadius;
+        if (activated)
+        {
+          border_width = theme.keyBorderWidthActivated;
+          bg_paint.setColor(theme.colorKeyActivated);
+          bg_paint.setAlpha(config.keyActivatedOpacity);
+        }
+        else
+        {
+          int bg_opacity = config.keyOpacity;
+          switch (role)
+          {
+            case Action:
+              bg_paint.setColor(theme.colorKeyAction);
+              border_width = theme.keyBorderWidthAction;
+              break;
+            case Space_bar:
+              bg_paint.setColor(theme.colorKeySpaceBar);
+              border_width = theme.keyBorderWidthSpaceBar;
+              break;
+            case Suggestion:
+              bg_paint.setColor(0);
+              border_width = 0;
+              bg_opacity = 0;
+              break;
+            default:
+              bg_paint.setColor(theme.colorKey);
+              border_width = config.borderConfig ? config.customBorderLineWidth : theme.keyBorderWidth;
+              break;
+          }
+          bg_paint.setAlpha(bg_opacity);
+        }
+        border_left_paint = init_border_paint(config, border_width, theme.keyBorderColorLeft);
+        border_top_paint = init_border_paint(config, border_width, theme.keyBorderColorTop);
+        border_right_paint = init_border_paint(config, border_width, theme.keyBorderColorRight);
+        border_bottom_paint = init_border_paint(config, border_width, theme.keyBorderColorBottom);
+        _label_paint = init_label_paint(config, null);
+        _special_label_paint = init_label_paint(config, _key_font);
+        _sublabel_paint = init_label_paint(config, null);
+        _special_sublabel_paint = init_label_paint(config, _key_font);
+        _label_alpha_bits = (config.labelBrightness & 0xFF) << 24;
+      }
+
+      public Paint label_paint(boolean special_font, int color, float text_size)
+      {
+        Paint p = special_font ? _special_label_paint : _label_paint;
+        p.setColor((color & 0x00FFFFFF) | _label_alpha_bits);
+        p.setTextSize(text_size);
+        return p;
+      }
+
+      public Paint sublabel_paint(boolean special_font, int color, float text_size, Paint.Align align)
+      {
+        Paint p = special_font ? _special_sublabel_paint : _sublabel_paint;
+        p.setColor((color & 0x00FFFFFF) | _label_alpha_bits);
+        p.setTextSize(text_size);
+        p.setTextAlign(align);
+        return p;
+      }
+    }
+
+    static Paint init_border_paint(Config config, float border_width, int color)
+    {
+      Paint p = new Paint();
+      p.setAlpha(config.keyOpacity);
+      p.setStyle(Paint.Style.STROKE);
+      p.setStrokeWidth(border_width);
+      p.setColor(color);
+      return p;
+    }
+
+    static Paint init_label_paint(Config config, Typeface font)
+    {
+      Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+      p.setTextAlign(Paint.Align.CENTER);
+      if (font != null)
+        p.setTypeface(font);
+      return p;
+    }
+  }
+}
