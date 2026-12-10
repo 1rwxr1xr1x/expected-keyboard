@@ -74,6 +74,7 @@ public class Keyboard2View extends View
 
   private static final long PRESS_RAMP_MS = 60L;
   private static final long RELEASE_FADE_MS = 150L;
+  private static final long TOUCH_FX_FRAME_INTERVAL_MS = 16L;
 
   private final RectF _tmpRect = new RectF();
 
@@ -613,7 +614,7 @@ public class Keyboard2View extends View
     }
 
     if (animateNextFrame || !_releasedTouchFx.isEmpty())
-      postInvalidateOnAnimation();
+      postInvalidateDelayed(TOUCH_FX_FRAME_INTERVAL_MS);
   }
 
   private void pruneReleasedTouchFx(long now)
