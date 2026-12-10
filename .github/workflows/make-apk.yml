@@ -49,6 +49,12 @@ jobs:
         DEBUG_KEYSTORE_PASSWORD: debug0
         DEBUG_KEY_ALIAS: debug
         DEBUG_KEY_PASSWORD: debug0
+      
+    - name: Rename debug APK
+      run: |
+        APK=$(find build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+        test -n "$APK"
+        mv "$APK" build/outputs/apk/debug/expected-keyboard-uhuhuh.apk
 
     - name: Upload debug APK
       id: upload

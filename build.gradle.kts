@@ -95,14 +95,6 @@ android {
   }
 }
 
-androidComponents {
-  onVariants(selector().all()) { variant ->
-    variant.outputs.forEach { output ->
-      output.outputFileName.set("expected-keyboard-uhuhuh.apk")
-    }
-  }
-}
-
 // This raises an error with an informative message instead of the confusing
 // ndk-build errors that occur when submodules are not initialized.
 gradle.projectsEvaluated {
