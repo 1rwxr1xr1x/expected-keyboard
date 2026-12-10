@@ -22,6 +22,7 @@ import android.view.Window;
 import android.view.WindowInsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.IdentityHashMap;
 import java.util.List;
 
 public class Keyboard2View extends View
@@ -41,6 +42,10 @@ public class Keyboard2View extends View
   private Pointers.Modifiers _mods;
 
   private Config _config;
+
+  // Resolve AudioManager only when key sounds are first used.
+  private AudioManager _audioManager;
+  private boolean _audioManagerResolved = false;
 
   private float _keyWidth;
   private float _mainLabelSize;
@@ -63,6 +68,9 @@ public class Keyboard2View extends View
   private final SparseArray<Trail> _trails = new SparseArray<Trail>();
   private final SparseArray<TouchFx> _touchFx = new SparseArray<TouchFx>();
   private final ArrayList<TouchFx> _releasedTouchFx = new ArrayList<TouchFx>();
+  // Reused per-frame index; IdentityHashMap preserves the original == key matching.
+  private final IdentityHashMap<KeyboardData.Key, TouchFx> _touchFxByKey =
+      new IdentityHashMap<KeyboardData.Key, TouchFx>();
 
   private static final long PRESS_RAMP_MS = 60L;
   private static final long RELEASE_FADE_MS = 150L;
@@ -153,6 +161,7 @@ public class Keyboard2View extends View
     _trails.clear();
     _touchFx.clear();
     _releasedTouchFx.clear();
+    _touchFxByKey.clear();
     requestLayout();
     invalidate();
   }
@@ -203,9 +212,13 @@ public class Keyboard2View extends View
   {
     if (_config == null || !_config.keySoundEnabled)
       return;
-    AudioManager audioManager =
-      (AudioManager)getContext().getSystemService(Context.AUDIO_SERVICE);
-    if (audioManager == null)
+    if (!_audioManagerResolved)
+    {
+      _audioManager = (AudioManager)getContext()
+        .getSystemService(Context.AUDIO_SERVICE);
+      _audioManagerResolved = true;
+    }
+    if (_audioManager == null)
       return;
     int effect = AudioManager.FX_KEYPRESS_STANDARD;
     if (k != null)
@@ -235,7 +248,7 @@ public class Keyboard2View extends View
           break;
       }
     }
-    audioManager.playSoundEffect(effect, -1f);
+    _audioManager.playSoundEffect(effect, -1f);
   }
 
   public void onPointerUp(KeyValue k, Pointers.Modifiers mods)
@@ -537,6 +550,7 @@ public class Keyboard2View extends View
 
     long now = SystemClock.uptimeMillis();
     pruneReleasedTouchFx(now);
+    indexTouchFx();
     boolean animateNextFrame = false;
 
     float y = _tc.margin_top;
@@ -550,7 +564,7 @@ public class Keyboard2View extends View
         x += k.shift * _keyWidth;
         float keyW = _keyWidth * k.width - _tc.horizontal_margin;
         boolean isKeyDown = _pointers.isKeyDown(k);
-        TouchFx touchFx = findTouchFx(k);
+        TouchFx touchFx = _touchFxByKey.get(k);
         float fxStrength = touchFx == null ? 0f : touchFx.strength(now);
 
         int keySave = canvas.save();
@@ -609,15 +623,22 @@ public class Keyboard2View extends View
         _releasedTouchFx.remove(i);
   }
 
-  private TouchFx findTouchFx(KeyboardData.Key key)
+  private void indexTouchFx()
   {
+    _touchFxByKey.clear();
+    // Active effects take precedence over released effects, as in findTouchFx().
     for (int i = _touchFx.size() - 1; i >= 0; i--)
-      if (_touchFx.valueAt(i).key == key)
-        return _touchFx.valueAt(i);
+    {
+      TouchFx fx = _touchFx.valueAt(i);
+      if (!_touchFxByKey.containsKey(fx.key))
+        _touchFxByKey.put(fx.key, fx);
+    }
     for (int i = _releasedTouchFx.size() - 1; i >= 0; i--)
-      if (_releasedTouchFx.get(i).key == key)
-        return _releasedTouchFx.get(i);
-    return null;
+    {
+      TouchFx fx = _releasedTouchFx.get(i);
+      if (!_touchFxByKey.containsKey(fx.key))
+        _touchFxByKey.put(fx.key, fx);
+    }
   }
 
   private void drawTouchFx(Canvas canvas, TouchFx fx, float x, float y,
