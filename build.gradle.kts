@@ -16,7 +16,7 @@ android {
   compileSdkVersion = "android-36"
 
   defaultConfig {
-    applicationId = "com.1rwx1xr1x.expectedkeyboard"
+    applicationId = "x1rwx1xr1x.expectedkeyboard"
     minSdk = 21
     targetSdk { version = release(36) }
     versionCode = 58
