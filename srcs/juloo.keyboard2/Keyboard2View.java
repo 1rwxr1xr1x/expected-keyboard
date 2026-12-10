@@ -74,7 +74,6 @@ public class Keyboard2View extends View
 
   private static final long PRESS_RAMP_MS = 60L;
   private static final long RELEASE_FADE_MS = 150L;
-  private static final long TOUCH_FX_FRAME_INTERVAL_MS = 16L;
 
   private final RectF _tmpRect = new RectF();
 
@@ -552,7 +551,15 @@ public class Keyboard2View extends View
     long now = SystemClock.uptimeMillis();
     pruneReleasedTouchFx(now);
     indexTouchFx();
+
+    // Check animation state only for effects, not once per keyboard key.
     boolean animateNextFrame = false;
+    for (int i = 0; i < _touchFx.size(); i++)
+      if (_touchFx.valueAt(i).needsFrame(now))
+        animateNextFrame = true;
+    for (int i = 0; i < _releasedTouchFx.size(); i++)
+      if (_releasedTouchFx.get(i).needsFrame(now))
+        animateNextFrame = true;
 
     float y = _tc.margin_top;
     for (KeyboardData.Row row : _keyboard.rows)
@@ -568,9 +575,11 @@ public class Keyboard2View extends View
         TouchFx touchFx = _touchFxByKey.get(k);
         float fxStrength = touchFx == null ? 0f : touchFx.strength(now);
 
-        int keySave = canvas.save();
-        if (touchFx != null && !touchFx.swiped && fxStrength > 0f)
+        boolean scaleKey = touchFx != null && !touchFx.swiped
+            && fxStrength > 0f;
+        if (scaleKey)
         {
+          canvas.save();
           float scale = 1f - 0.035f * fxStrength;
           canvas.scale(scale, scale, x + keyW / 2f, y + keyH / 2f);
         }
@@ -590,10 +599,8 @@ public class Keyboard2View extends View
         }
         drawIndication(canvas, k, x, y, keyW, keyH, _tc);
 
-        canvas.restoreToCount(keySave);
-        if (touchFx != null && touchFx.needsFrame(now))
-          animateNextFrame = true;
-
+        if (scaleKey)
+          canvas.restore();
         x += _keyWidth * k.width;
       }
       y += row.height * _tc.row_height;
@@ -601,20 +608,23 @@ public class Keyboard2View extends View
 
     if (_config != null && _config.swipeTrailEnabled)
     {
-      _trailPaint.setColor(_theme.pressedColor);
-      _trailPaint.setStrokeWidth(_config.swipeTrailWidthPx);
+      if (_trails.size() > 0)
+      {
+        _trailPaint.setColor(_theme.pressedColor);
+        _trailPaint.setStrokeWidth(_config.swipeTrailWidthPx);
+        _fxHaloPaint.setStrokeWidth(Math.max(_config.swipeTrailWidthPx * 3.2f, 4f));
+        _fxHaloPaint.setColor(withAlpha(_theme.pressedColor, 42));
+      }
       for (int i = 0; i < _trails.size(); i++)
       {
         Trail trail = _trails.valueAt(i);
-        _fxHaloPaint.setStrokeWidth(Math.max(_config.swipeTrailWidthPx * 3.2f, 4f));
-        _fxHaloPaint.setColor(withAlpha(_theme.pressedColor, 42));
         canvas.drawLine(trail.startX, trail.startY, trail.endX, trail.endY, _fxHaloPaint);
         canvas.drawLine(trail.startX, trail.startY, trail.endX, trail.endY, _trailPaint);
       }
     }
 
     if (animateNextFrame || !_releasedTouchFx.isEmpty())
-      postInvalidateDelayed(TOUCH_FX_FRAME_INTERVAL_MS);
+      postInvalidateOnAnimation();
   }
 
   private void pruneReleasedTouchFx(long now)
